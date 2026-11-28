@@ -236,9 +236,15 @@ export default function AuthModal({ initialMode, onClose }: AuthModalProps) {
     } catch (error) {
       if (controller.signal.aborted) return;
       if (registered) {
-        // The account exists now; only the follow-up login failed.
+        // The account exists now; only the follow-up login failed. Say why, so a server
+        // problem doesn't look like success.
         setMode('login');
-        setInfo('Your account was created. Log in to continue.');
+        const { message: loginProblem } = describeError(error, 'login');
+        setInfo(
+          loginProblem
+            ? `Your account was created, but logging in failed: ${loginProblem.text}`
+            : 'Your account was created. Log in to continue.',
+        );
         return;
       }
       const { fields: serverFieldErrors, message: serverMessage } = describeError(error, mode);

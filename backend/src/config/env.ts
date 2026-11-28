@@ -50,7 +50,15 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 function loadEnv(): Env {
-  const parsed = envSchema.safeParse(process.env);
+  const parsed = envSchema
+    // A database means accounts, and accounts can't log in without a signing secret. Without
+    // this check the server started fine, registration worked, and every login failed with a 500.
+    .refine((env) => !env.DATABASE_URL || env.JWT_SECRET, {
+      path: ["JWT_SECRET"],
+      message:
+        "is required when DATABASE_URL is set (logins need it). Use any random text of 32+ characters, e.g. the output of: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"",
+    })
+    .safeParse(process.env);
   if (!parsed.success) {
     console.error("\n✖ Invalid environment configuration (check the .env at the repo root):");
     for (const issue of parsed.error.issues) {
