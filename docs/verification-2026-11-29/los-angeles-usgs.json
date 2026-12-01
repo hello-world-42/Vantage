@@ -1,0 +1,38 @@
+{
+  "testedAt": "2026-11-29T18:30:00.770Z",
+  "count": 39,
+  "query": {
+    "lat": 34.125,
+    "lng": -118.125,
+    "radiusKm": 500,
+    "minMagnitude": 2.5,
+    "startTime": "2026-11-22T18:30:00.099Z",
+    "endTime": "2026-11-29T18:30:00.099Z",
+    "limit": 100
+  },
+  "first": {
+    "id": "ci41582824",
+    "magnitude": 2.97,
+    "place": "6 km WSW of Hermosa Beach, CA",
+    "occurredAt": "2026-11-29T17:19:48.150Z",
+    "updatedAt": "2026-11-29T18:11:28.107Z",
+    "lat": 33.848,
+    "lng": -118.46117,
+    "depthKm": 11.66,
+    "distanceKm": 43.7,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/ci41582824"
+  },
+  "weather": 18,
+  "location": {
+    "status": "ok",
+    "data": {
+      "name": "Los Angeles",
+      "city": "Los Angeles",
+      "region": "California",
+      "country": "United States",
+      "countryCode": "US"
+    },
+    "source": "Mapbox",
+    "fetchedAt": "2026-11-29T18:29:59.656Z"
+  }
+}

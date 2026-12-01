@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { MapSelection } from '../../types';
+import { useLocationData } from '../../hooks/useLocationData';
 import DefaultState from './DefaultState';
 import LocationDetails from './LocationDetails';
 import { PANEL_MARGIN, PANEL_TRANSITION_MS, PANEL_WIDTH } from './layout';
@@ -31,6 +32,9 @@ function formatCoords(lat: number, lng: number) {
  * runs both ways; while collapsed, a small tab brings it back (screen 02).
  */
 export default function LocationPanel({ location, open, onOpen, onClose, onClear, onSelect, onRequestLogin }: LocationPanelProps) {
+  const state = useLocationData(location);
+  const info = state.status === 'ready' && state.data.location?.status === 'ok' ? state.data.location.data : null;
+  const locationName = location?.name ?? info?.name ?? 'Dropped pin';
   const geometry = {
     '--panel-width': `${PANEL_WIDTH}px`,
     '--panel-margin': `${PANEL_MARGIN}px`,
@@ -67,7 +71,7 @@ export default function LocationPanel({ location, open, onOpen, onClose, onClear
                 </svg>
               </button>
               <div className="min-w-0">
-                <h2 className="m-0 truncate text-base font-semibold">{location.name ?? 'Dropped pin'}</h2>
+                <h2 className="m-0 truncate text-base font-semibold">{locationName}</h2>
                 <p className="m-0 mt-0.5 text-xs text-slate-400">{formatCoords(location.lat, location.lng)}</p>
               </div>
             </div>
@@ -92,8 +96,8 @@ export default function LocationPanel({ location, open, onOpen, onClose, onClear
 
         <div className="flex-1 overflow-y-auto p-5">
           {location ? (
-            // keyed so a new point starts fresh instead of briefly showing the old one
-            <LocationDetails key={`${location.lat},${location.lng}`} location={location} />
+            // The shared hook guards against responses from a previously selected point.
+            <LocationDetails state={state} />
           ) : (
             <DefaultState onSelect={onSelect} onRequestLogin={onRequestLogin} />
           )}

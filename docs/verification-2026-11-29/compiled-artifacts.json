@@ -1,0 +1,26 @@
+[
+  {
+    "name": "compiled backend starts and returns health",
+    "status": "passed"
+  },
+  {
+    "name": "compiled backend location modules return real data and recent USGS catalog",
+    "status": "passed"
+  },
+  {
+    "name": "built frontend serves SPA route /",
+    "status": "passed"
+  },
+  {
+    "name": "built frontend serves SPA route /globe",
+    "status": "passed"
+  },
+  {
+    "name": "built frontend serves SPA route /auth/callback",
+    "status": "passed"
+  },
+  {
+    "name": "built frontend preview proxies API health",
+    "status": "passed"
+  }
+]

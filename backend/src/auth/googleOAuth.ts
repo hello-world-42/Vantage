@@ -16,6 +16,7 @@ export interface GoogleIdentity {
   sub: string;
   email: string;
   name: string;
+  authenticatedAt?: number;
 }
 
 export interface GoogleAuthorizationRequest {
@@ -25,8 +26,8 @@ export interface GoogleAuthorizationRequest {
 }
 
 export interface GoogleOAuthProvider {
-  createAuthorizationRequest(): Promise<GoogleAuthorizationRequest>;
-  exchangeCode(code: string, codeVerifier: string): Promise<GoogleIdentity>;
+  createAuthorizationRequest(options?: { verifyProfile?: boolean }): Promise<GoogleAuthorizationRequest>;
+  exchangeCode(code: string, codeVerifier: string, options?: { nonce?: string }): Promise<GoogleIdentity>;
 }
 
 interface NewGoogleUser {
@@ -106,7 +107,7 @@ export function parseGoogleIdentity(payload: TokenPayload): GoogleIdentity {
 
 export function createGoogleOAuthProvider(): GoogleOAuthProvider {
   return {
-    async createAuthorizationRequest() {
+    async createAuthorizationRequest(options) {
       const { client } = createGoogleClient();
       const { codeVerifier, codeChallenge } =
         await client.generateCodeVerifierAsync();
@@ -120,10 +121,14 @@ export function createGoogleOAuthProvider(): GoogleOAuthProvider {
         code_challenge_method: CodeChallengeMethod.S256,
       });
 
-      return { authorizationUrl, state, codeVerifier };
+      if (!options?.verifyProfile) return { authorizationUrl, state, codeVerifier };
+      const verificationUrl = new URL(authorizationUrl);
+      verificationUrl.searchParams.set("nonce", state);
+      verificationUrl.searchParams.set("claims", JSON.stringify({ id_token: { auth_time: { essential: true } } }));
+      return { authorizationUrl: verificationUrl.href, state, codeVerifier };
     },
 
-    async exchangeCode(code, codeVerifier) {
+    async exchangeCode(code, codeVerifier, options) {
       const { client, config } = createGoogleClient();
 
       try {
@@ -146,7 +151,14 @@ export function createGoogleOAuthProvider(): GoogleOAuthProvider {
           throw new GoogleAuthenticationError();
         }
 
-        return parseGoogleIdentity(payload);
+        const identity = parseGoogleIdentity(payload);
+        if (!options?.nonce) return identity;
+        const claims = payload as TokenPayload & { nonce?: unknown; auth_time?: unknown };
+        if (claims.nonce !== options.nonce) throw new GoogleAuthenticationError();
+        return {
+          ...identity,
+          authenticatedAt: typeof claims.auth_time === "number" ? claims.auth_time : undefined,
+        };
       } catch (error) {
         if (error instanceof GoogleAuthenticationError) throw error;
         throw new GoogleAuthenticationError();

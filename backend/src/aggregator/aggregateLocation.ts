@@ -2,7 +2,7 @@
 // Responsibilities that modules don't have to think about:
 //   • grid snapping            • disabled-provider check     • caching (per module TTL)
 //   • singleflight             • per-module timeout          • turning throws into "error"
-import type { LocationResponse, ModuleId, ModuleResult } from "@vantage/shared";
+import type { LocationInfo, LocationResponse, ModuleId, ModuleResult } from "@vantage/shared";
 import type { Cache } from "../cache/cache.js";
 import { normalizeLng, snapToCell } from "../lib/grid.js";
 import { createSingleflight } from "../lib/singleflight.js";
@@ -13,8 +13,10 @@ export interface AggregatorDeps {
   cache: Cache;
   /** Admin on/off switch. Later backed by the data_sources table; defaults to "all enabled". */
   isEnabled?: (id: ModuleId) => boolean | Promise<boolean>;
-  /** Looks up the country for a point. Later backed by Mapbox reverse geocoding. */
+  /** Legacy country-only resolver, retained for existing callers. */
   resolveCountry?: (lat: number, lng: number) => Promise<string | null>;
+  /** Administrative names for the exact click, independent of the environmental cell. */
+  resolveLocation?: (lat: number, lng: number) => Promise<LocationInfo | null>;
   /** Safety net so one slow provider can't hold up the whole response. */
   moduleTimeoutMs?: number;
   /** Where real error details go (never to the client). */
@@ -52,7 +54,8 @@ export function createAggregator(deps: AggregatorDeps): AggregateLocation {
       case "us-only":
         return `module:${module.id}:${context.cell.key}:${context.countryCode ?? "unknown"}`;
       case "cell":
-        return `module:${module.id}:${context.cell.key}`;
+        // Daily astronomical events must not leak into the next UTC date through the TTL.
+        return `module:${module.id}:${context.cell.key}${module.id === "astronomy" ? `:${now().toISOString().slice(0, 10)}` : ""}`;
     }
   }
 
@@ -110,7 +113,19 @@ export function createAggregator(deps: AggregatorDeps): AggregateLocation {
     const cell = snapToCell(input.lat, lng);
 
     let countryCode: string | null = input.country?.toUpperCase() ?? null;
-    if (!countryCode && deps.resolveCountry) {
+    let location: ModuleResult<LocationInfo> | undefined;
+    if (deps.resolveLocation) {
+      try {
+        const info = await deps.resolveLocation(input.lat, lng);
+        countryCode = info?.countryCode ?? countryCode;
+        location = info
+          ? { status: "ok", data: info, source: "Mapbox", fetchedAt: now().toISOString() }
+          : { status: "not_applicable", reason: "City and country information is unavailable for this point.", source: "Mapbox" };
+      } catch (error) {
+        logError("[aggregator] location lookup failed:", error);
+        location = { status: "error", message: "City and country information is temporarily unavailable." };
+      }
+    } else if (!countryCode && deps.resolveCountry) {
       try {
         countryCode = await deps.resolveCountry(cell.lat, cell.lng);
       } catch (error) {
@@ -130,6 +145,6 @@ export function createAggregator(deps: AggregatorDeps): AggregateLocation {
           : { status: "error", message: `Couldn't load ${module.label.toLowerCase()} right now.` };
     });
 
-    return { query: base.query, cell, countryCode, modules, generatedAt: now().toISOString() };
+    return { query: base.query, cell, countryCode, ...(location ? { location } : {}), modules, generatedAt: now().toISOString() };
   };
 }

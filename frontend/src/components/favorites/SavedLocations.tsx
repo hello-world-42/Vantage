@@ -16,11 +16,13 @@ function Message({ children }: { children: React.ReactNode }) {
 /** Saved Locations section of the dashboard's default state. */
 export default function SavedLocations({ onSelect, onRequestLogin }: SavedLocationsProps) {
   const headingId = useId();
-  const { token, logout } = useAuth();
-  const { favorites, status, removing, removeError, reload, remove } = useFavorites(token, logout);
+  const { user, initializing, invalidateSession } = useAuth();
+  const { favorites, status, removing, removeError, reload, remove } = useFavorites(user?.id ?? null, invalidateSession);
 
   let content: React.ReactNode;
-  if (!token) {
+  if (initializing) {
+    content = <p role="status">Checking session…</p>;
+  } else if (!user) {
     content = (
       <div className="flex flex-col items-start gap-2">
         <Message>Log in to save places and find them here later.</Message>

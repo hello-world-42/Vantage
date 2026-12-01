@@ -169,6 +169,13 @@ test("logout clears cookies and expired sessions can use guest CSRF to log out",
   const result = await agent.post("/api/auth/logout").set("Origin", origin)
     .set("X-CSRF-Token", signedIn.body.csrfToken).expect(204);
   assert.ok(cookies(result).some((value) => value.startsWith("vantage_session=;") && value.includes("1970")));
+  for (const name of ["vantage_session", "vantage_csrf"]) {
+    const cleared = cookies(result).find((cookie) => cookie.startsWith(`${name}=;`));
+    assert.ok(cleared);
+    assert.ok(cleared.includes("Path=/") && cleared.includes("SameSite=Lax") && cleared.includes("HttpOnly"));
+    assert.equal(cleared.includes("Secure"), false);
+    assert.equal(cleared.includes("Domain="), false);
+  }
   await agent.get("/api/auth/session").expect(401);
   const guest = await request(server).get("/api/auth/csrf").set("Cookie", `vantage_session=${token(-1)}`).expect(200);
   await request(server).post("/api/auth/logout").set("Origin", origin)
@@ -192,4 +199,13 @@ test("production cookie login issues Secure session and CSRF cookies", async () 
     process.env.NODE_ENV = "test";
     process.env.CLIENT_URL = origin;
   }
+});
+
+
+test("loopback aliases do not bypass the configured browser origin", async () => {
+  const agent = request.agent(app());
+  const signedIn = await login(agent);
+  await agent.post("/api/auth/logout").set("Origin", "http://127.0.0.1:5173")
+    .set("X-CSRF-Token", signedIn.body.csrfToken).expect(403);
+  await agent.get("/api/auth/session").expect(200);
 });

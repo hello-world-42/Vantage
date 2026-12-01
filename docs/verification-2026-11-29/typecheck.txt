@@ -1,0 +1,12 @@
+
+> vantage@0.1.0 typecheck
+> npm run typecheck --workspaces --if-present
+
+
+> @vantage/frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> @vantage/backend@0.1.0 typecheck
+> tsc --noEmit
+

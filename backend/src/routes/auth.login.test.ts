@@ -157,3 +157,13 @@ test("POST /api/auth/login rejects invalid input before querying the database", 
   assert.equal(response.body.error, "Invalid login data");
   assert.equal(queryCount, 0);
 });
+
+test('login rejects a password suffix beyond bcrypt’s 72-byte limit', async () => {
+  const password = 'a'.repeat(72);
+  const user = await createUser(password);
+  const app = createTestApp(async () => user);
+  await request(app).post('/api/auth/login').set('Origin', 'http://localhost:5173')
+    .send({ email: user.email, password }).expect(200);
+  await request(app).post('/api/auth/login').set('Origin', 'http://localhost:5173')
+    .send({ email: user.email, password: `${password}wrong-suffix` }).expect(401);
+});

@@ -41,3 +41,12 @@ test("GET /api/location rejects bad input with 400", async () => {
     }
   });
 });
+
+test("GET /api/location rejects blank, array and nested coordinates before aggregation", async () => {
+  await withServer(async () => assert.fail("Invalid coordinates must not reach providers"), async (base) => {
+    for (const qs of ["lat=&lng=0", "lat=0&lng=", "lat=%20&lng=0", "lat[]=1&lng=0", "lat[x]=1&lng=0", "lat=1&lat=2&lng=0"]) {
+      const res = await fetch(`${base}/api/location?${qs}`);
+      assert.equal(res.status, 400, qs);
+    }
+  });
+});

@@ -1,0 +1,718 @@
+{
+  "generatedAt": "2026-11-29T18:33:00.028Z",
+  "scope": "Fresh live browser/API/PostgreSQL checks and separately labeled intercepted UI simulations. Only /tmp/vantage-submission-browser-* scripts/artifacts written by browser auditor.",
+  "startedAt": "2026-11-29T18:18:37.655Z",
+  "finishedAt": "2026-11-29T18:32:14.258Z",
+  "summary": {
+    "pass": 57,
+    "fail": 0,
+    "skip": 4
+  },
+  "byKind": {
+    "real": {
+      "pass": 43,
+      "fail": 0,
+      "skip": 0
+    },
+    "simulation": {
+      "pass": 14,
+      "fail": 0,
+      "skip": 0
+    },
+    "manual": {
+      "pass": 0,
+      "fail": 0,
+      "skip": 4
+    }
+  },
+  "checks": [
+    {
+      "name": "landing page guest content and attribution",
+      "status": "pass",
+      "kind": "real",
+      "ms": 438,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "landing CTA opens live rendered 3D globe",
+      "status": "pass",
+      "kind": "real",
+      "ms": 2710,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "desktop zoom buttons and globe drag respond",
+      "status": "pass",
+      "kind": "real",
+      "ms": 2706,
+      "evidence": {
+        "canvasChangedOnZoom": true,
+        "canvasChangedOnDrag": true
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "desktop dashboard opens collapses and is inert when closed",
+      "status": "pass",
+      "kind": "real",
+      "ms": 931,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "guest saved locations login prompt and modal Escape/focus",
+      "status": "pass",
+      "kind": "real",
+      "ms": 132,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "live place search keyboard selection and module dashboard",
+      "status": "pass",
+      "kind": "real",
+      "ms": 1689,
+      "evidence": {
+        "options": 5,
+        "location": "ok",
+        "moduleStatuses": {
+          "weather": "ok",
+          "airQuality": "ok",
+          "earthquakes": "ok",
+          "hazards": "ok",
+          "astronomy": "ok",
+          "ocean": "not_applicable"
+        }
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "back to dashboard clears selected pin and search clear works",
+      "status": "pass",
+      "kind": "real",
+      "ms": 59,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "live Random selects valid coordinates and opens modules",
+      "status": "pass",
+      "kind": "real",
+      "ms": 558,
+      "evidence": {
+        "lat": -23.881766880410936,
+        "lng": 142.9079391992783,
+        "location": "ok",
+        "moduleStatuses": {
+          "weather": "ok",
+          "airQuality": "ok",
+          "earthquakes": "ok",
+          "hazards": "not_applicable",
+          "astronomy": "ok",
+          "ocean": "not_applicable"
+        }
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "live globe click drops ocean pin and opens independent modules",
+      "status": "pass",
+      "kind": "real",
+      "ms": 3126,
+      "evidence": {
+        "location": "not_applicable",
+        "moduleStatuses": {
+          "weather": "ok",
+          "airQuality": "ok",
+          "earthquakes": "ok",
+          "hazards": "not_applicable",
+          "astronomy": "ok",
+          "ocean": "ok"
+        }
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "logo navigation browser back and unknown route recovery",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "previousFailure": "audit selector expected Vantage, actual accessible label Vantage home"
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "guest favorites/profile/admin APIs reject access",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "/api/favorites": 401,
+        "/api/profile": 401,
+        "/api/admin/data-sources": 401
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "registration frontend validation and password visibility",
+      "status": "pass",
+      "kind": "real",
+      "ms": 201,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "real UI registration automatic login and PostgreSQL user",
+      "status": "pass",
+      "kind": "real",
+      "ms": 2313,
+      "evidence": {
+        "createdRows": 1
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "session cookies HttpOnly SameSite path expiry and no localStorage JWT",
+      "status": "pass",
+      "kind": "real",
+      "ms": 4,
+      "evidence": {
+        "httpOnly": true,
+        "sameSite": "Lax",
+        "path": "/",
+        "persistent": true
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "browser refresh restores authenticated user",
+      "status": "pass",
+      "kind": "real",
+      "ms": 934,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "CSRF protection rejects missing token and foreign Origin",
+      "status": "pass",
+      "kind": "real",
+      "ms": 17,
+      "evidence": {
+        "missingToken": 403,
+        "foreignOrigin": 403
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "authenticated real favorite create read DB persistence and invalid values",
+      "status": "pass",
+      "kind": "real",
+      "ms": 267,
+      "evidence": {
+        "createdId": 5,
+        "dbRows": 1
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "saved location sidebar loads real favorite selects it and pin",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "previousFailure": "audit selector omitted city/country accessible suffix from API-created favorite; star-created label checked directly"
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "second real account cannot list or delete first account favorite",
+      "status": "pass",
+      "kind": "real",
+      "ms": 1340,
+      "evidence": {
+        "foreignFavoriteInList": false,
+        "foreignDeleteStatus": 404
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "saved location UI remove deletes real owned database row",
+      "status": "pass",
+      "kind": "real",
+      "ms": 698,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "normal user admin API forbidden",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "httpStatus": 403
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "real UI logout removes cookie refresh stays guest",
+      "status": "pass",
+      "kind": "real",
+      "ms": 182,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "wrong-password UI error remains generic",
+      "status": "pass",
+      "kind": "real",
+      "ms": 863,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "duplicate registration is case insensitive in real UI",
+      "status": "pass",
+      "kind": "real",
+      "ms": 847,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "existing account real UI login works after logout",
+      "status": "pass",
+      "kind": "real",
+      "ms": 839,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "malformed JSON rejected safely and forged OAuth state rejected",
+      "status": "pass",
+      "kind": "real",
+      "ms": 8,
+      "evidence": {
+        "invalidJsonStatus": 400,
+        "forgedStateStatus": 400
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "configured CORS supports browser credentials",
+      "status": "pass",
+      "kind": "real",
+      "ms": 2,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "real Google authorization redirect state PKCE and actual provider sign-in screen",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "redirectHost": "accounts.google.com",
+        "statePresent": true,
+        "pkce": "S256",
+        "providerTitle": "Sign in - Google Accounts",
+        "visibleIdentifierField": true,
+        "enteredCredentials": false,
+        "previousFailure": "audit incorrectly required input[type=email]; Google identifier uses type=text"
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "forged browser cookie restores guest and cannot access favorites",
+      "status": "pass",
+      "kind": "real",
+      "ms": 260,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "mobile landing and globe fit 390px viewport with usable bottom sheet",
+      "status": "pass",
+      "kind": "real",
+      "ms": 3260,
+      "evidence": {
+        "viewport": "390x844",
+        "sheet": {
+          "x": 0,
+          "y": 450,
+          "width": 390,
+          "height": 394
+        }
+      },
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "no uncaught application JavaScript exceptions in live desktop workflows",
+      "status": "pass",
+      "kind": "real",
+      "ms": 0,
+      "evidence": null,
+      "sourceFile": "results.json"
+    },
+    {
+      "name": "guest search result star opens login without selecting a place",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "searchPopupRole": "grid",
+        "selectedPin": false
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "fresh UI registration for changed favorites/profile verification",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "search star saves real DB favorite and immediately refreshes sidebar",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "dbRows": 1,
+        "starPressed": true,
+        "duplicateSaveDisabled": true
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "favorite refresh persists and removal resets search star",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "new search grid keyboard selection still opens real location",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "profile dialog loads real user with no password hash exposure",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "profile username UI update persists in session and PostgreSQL",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "profile credential changes require current password and reject wrong password",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "profile email and password UI changes persist and new credentials log in",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "final mobile search stars and profile fit 390px viewport",
+      "status": "pass",
+      "kind": "real",
+      "evidence": {
+        "viewport": "390x844",
+        "searchBounds": {
+          "x": 17,
+          "y": 123,
+          "width": 318,
+          "height": 268
+        },
+        "profileBounds": {
+          "x": 16,
+          "y": 155,
+          "width": 358,
+          "height": 534
+        }
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "no uncaught application JavaScript exceptions after favorites/profile updates",
+      "status": "pass",
+      "kind": "real",
+      "evidence": null,
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "simulated search minimum length makes no request",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated no search matches shows empty state",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated geocoder HTTP outage shows recoverable error",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated geocoder network outage shows error",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated search clears stale results and keyboard Escape closes popup",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated slow superseded search cannot overwrite new result",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated module states preserve zero/null and partial success",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated location loading skeleton appears until response",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated location HTTP failure Retry recovers to data",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated location network failure offers Retry",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated Random failure retries successfully",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated login server and network errors permit retry without local credentials",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated registration success with follow-up login failure preserves created-account guidance",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "simulated favorites list failure Retry recovers and star save failure is visible",
+      "status": "pass",
+      "kind": "simulation",
+      "sourceFile": "simulation-results.json"
+    },
+    {
+      "name": "exact disposable account and favorite database cleanup verified",
+      "kind": "real",
+      "status": "pass",
+      "evidence": {
+        "status": "pass",
+        "exactGeneratedEmailsOnly": true,
+        "deletedUsers": 1,
+        "remainingUsers": 0,
+        "remainingFavoritesForDeletedUsers": 0
+      },
+      "sourceFile": "final-rerun-results.json"
+    },
+    {
+      "name": "complete Google sign-in and callback with real Google credentials",
+      "status": "skip",
+      "kind": "manual",
+      "reason": "Real OAuth state/PKCE redirect and actual Google Email or phone entry screen verified. No personal Google credentials supplied or entered; callback success requires a legitimate test Google account."
+    },
+    {
+      "name": "deployed production browser runtime",
+      "status": "skip",
+      "kind": "manual",
+      "reason": "This browser suite targeted existing localhost:5173 Vite development runtime and localhost:3000 backend. No deployment performed. Primary agent independently owns compiled-artifact HTTP/build validation."
+    },
+    {
+      "name": "administrator session changes live data-source enablement",
+      "status": "skip",
+      "kind": "manual",
+      "reason": "Guest 401 and normal-user 403 verified live; no existing administrator credentials or data-source settings touched. Primary/backend agents own repository/integration admin tests."
+    },
+    {
+      "name": "physical mobile devices Safari and Firefox",
+      "status": "skip",
+      "kind": "manual",
+      "reason": "Browser coverage is desktop Google Chrome headless with software WebGL and 390x844 mobile emulation. No physical devices or additional browser engines exercised."
+    }
+  ],
+  "liveModuleResponses": [
+    {
+      "lat": 40.712749,
+      "lng": -74.005994,
+      "httpStatus": 200,
+      "location": "ok",
+      "modules": {
+        "weather": {
+          "status": "ok"
+        },
+        "airQuality": {
+          "status": "ok"
+        },
+        "earthquakes": {
+          "status": "ok"
+        },
+        "hazards": {
+          "status": "ok"
+        },
+        "astronomy": {
+          "status": "ok"
+        },
+        "ocean": {
+          "status": "not_applicable",
+          "reason": "No marine wave data covers this grid cell (usually an inland location)."
+        }
+      }
+    },
+    {
+      "lat": -23.881766880410936,
+      "lng": 142.9079391992783,
+      "httpStatus": 200,
+      "location": "ok",
+      "modules": {
+        "weather": {
+          "status": "ok"
+        },
+        "airQuality": {
+          "status": "ok"
+        },
+        "earthquakes": {
+          "status": "ok"
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "reason": "NWS severe-weather alerts cover US locations only."
+        },
+        "astronomy": {
+          "status": "ok"
+        },
+        "ocean": {
+          "status": "not_applicable",
+          "reason": "No marine wave data covers this grid cell (usually an inland location)."
+        }
+      }
+    },
+    {
+      "lat": 13.50441572615577,
+      "lng": -31.167387508273805,
+      "httpStatus": 200,
+      "location": "not_applicable",
+      "modules": {
+        "weather": {
+          "status": "ok"
+        },
+        "airQuality": {
+          "status": "ok"
+        },
+        "earthquakes": {
+          "status": "ok"
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "reason": "Country unknown for this location, so US severe-weather alerts can't be checked."
+        },
+        "astronomy": {
+          "status": "ok"
+        },
+        "ocean": {
+          "status": "ok"
+        }
+      }
+    }
+  ],
+  "cleanup": {
+    "firstRun": {
+      "status": "pass",
+      "exactGeneratedEmailsOnly": true,
+      "foundUsers": 2,
+      "deletedUsers": 2,
+      "remainingUsers": 0
+    },
+    "finalRun": {
+      "status": "pass",
+      "exactGeneratedEmailsOnly": true,
+      "deletedUsers": 1,
+      "remainingUsers": 0,
+      "remainingFavoritesForDeletedUsers": 0
+    }
+  },
+  "unresolvedConfirmedProductBugs": [],
+  "observations": [
+    {
+      "name": "transient development Fast Refresh exception during in-progress code edits",
+      "observedError": "Cannot read properties of null (reading 'userId')",
+      "sourceFile": "interim-rerun-results.json",
+      "status": "not reproduced in fresh stable context",
+      "evidence": "Final fresh run 16/16 passes, pageErrors empty; independent fresh guest-star registration reproduction register201/login200.",
+      "attribution": "Likely Fast Refresh preserving prior useRef(null) slot after useFavorites changed the slot to an object; this explanation is an inference from code timing and fresh-run behavior, not a proved runtime stack attribution."
+    }
+  ],
+  "obsoleteAttempts": [
+    {
+      "sourceFile": "results.json",
+      "failedChecks": 5,
+      "notes": "Three incorrect harness assumptions: logo aria-label is Vantage home; saved favorite button name includes city/country; Google identifier input is type=text. Two route protection checks ran before profile/admin mounting. All five superseded by final same-named passing checks."
+    },
+    {
+      "sourceFile": "interim-rerun-results.json",
+      "notes": "Four passes and twelve failures during development edits; observed Fast Refresh null.userId exception invalidated authenticated prerequisites. Preserved as observed transient behavior; not current final outcomes."
+    },
+    {
+      "sourceFile": "stable-selector-ambiguity-results.json",
+      "notes": "Fresh stable run passed15/16; remaining failure was ambiguous Save New York selector because different result rows share a name. Scoped to first result row; final run16/16pass."
+    },
+    {
+      "sourceFile": "simulation-invalid-route-results.json",
+      "notes": "Partial harness-only run intercepted /src/api/client.ts because API route wildcard was too broad. Stopped script, narrowed to exact http://localhost:5173/api/**, reran14/14pass. No DB/provider writes."
+    }
+  ],
+  "manualCompletionNotes": {
+    "google": "Use the UI Login with Google action with an authorized Google test account, complete provider login, confirm /auth/callback finishes, avatar appears, refresh preserves identity, and logout clears session. No credentials were entered in this audit.",
+    "production": "Run browser smoke against a deployed production URL with HTTPS, production secure cookies/CSRF/CORS configuration, and registered OAuth callback. No deployment authorized/performed in this browser subtask."
+  },
+  "screenshots": [
+    "landing-desktop.png",
+    "globe-desktop.png",
+    "live-city-desktop.png",
+    "landing-mobile.png",
+    "globe-mobile-sheet.png",
+    "auth-mobile.png",
+    "final-mobile-guest-search.png",
+    "google-sign-in.png",
+    "simulated-module-states.png"
+  ]
+}

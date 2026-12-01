@@ -1,0 +1,373 @@
+{
+  "testedAt": "2026-11-29T18:30:06.726Z",
+  "results": [
+    {
+      "name": "Atlanta",
+      "lat": 33.75,
+      "lng": -84.39,
+      "http": 200,
+      "elapsedMs": 1729,
+      "query": {
+        "lat": 33.75,
+        "lng": -84.38999999999999
+      },
+      "cell": {
+        "key": "0.25:495:382",
+        "lat": 33.875,
+        "lng": -84.375,
+        "sizeDeg": 0.25
+      },
+      "countryCode": "US",
+      "location": {
+        "status": "ok",
+        "data": {
+          "name": "Atlanta",
+          "city": "Atlanta",
+          "region": "Georgia",
+          "country": "United States",
+          "countryCode": "US"
+        },
+        "source": "Mapbox",
+        "fetchedAt": "2026-11-29T18:30:00.127Z"
+      },
+      "modules": {
+        "weather": {
+          "status": "ok",
+          "source": "Open-Meteo",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "temperature": 11
+        },
+        "airQuality": {
+          "status": "ok",
+          "source": "Open-Meteo / CAMS",
+          "validAt": "2026-11-29T18:00:00.000Z",
+          "usAqi": 45
+        },
+        "earthquakes": {
+          "status": "ok",
+          "source": "USGS",
+          "earthquakes": 0
+        },
+        "hazards": {
+          "status": "ok",
+          "source": "NWS",
+          "alerts": 0
+        },
+        "astronomy": {
+          "status": "ok",
+          "source": "SunCalc (calculated)",
+          "sunrise": "2026-11-29T12:24:08.728Z",
+          "sunset": "2026-11-29T22:30:28.280Z"
+        },
+        "ocean": {
+          "status": "not_applicable",
+          "source": "Open-Meteo Marine",
+          "reason": "No marine wave data covers this grid cell (usually an inland location)."
+        }
+      }
+    },
+    {
+      "name": "Pacific Ocean",
+      "lat": 0,
+      "lng": -140,
+      "http": 200,
+      "elapsedMs": 3882,
+      "query": {
+        "lat": 0,
+        "lng": -140
+      },
+      "cell": {
+        "key": "0.25:360:160",
+        "lat": 0.125,
+        "lng": -139.875,
+        "sizeDeg": 0.25
+      },
+      "countryCode": null,
+      "location": {
+        "status": "not_applicable",
+        "reason": "City and country information is unavailable for this point.",
+        "source": "Mapbox"
+      },
+      "modules": {
+        "weather": {
+          "status": "ok",
+          "source": "Open-Meteo",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "temperature": 28.9
+        },
+        "airQuality": {
+          "status": "ok",
+          "source": "Open-Meteo / CAMS",
+          "validAt": "2026-11-29T18:00:00.000Z",
+          "usAqi": 26
+        },
+        "earthquakes": {
+          "status": "ok",
+          "source": "USGS",
+          "earthquakes": 0
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "source": "NWS",
+          "reason": "Country unknown for this location, so US severe-weather alerts can't be checked."
+        },
+        "astronomy": {
+          "status": "ok",
+          "source": "SunCalc (calculated)",
+          "sunrise": "2026-11-29T15:05:58.704Z",
+          "sunset": "2026-11-30T03:12:44.837Z"
+        },
+        "ocean": {
+          "status": "ok",
+          "source": "Open-Meteo Marine",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "waveHeight": 2.34
+        }
+      }
+    },
+    {
+      "name": "Tokyo",
+      "lat": 35.68,
+      "lng": 139.69,
+      "http": 200,
+      "elapsedMs": 461,
+      "query": {
+        "lat": 35.68,
+        "lng": 139.69000000000005
+      },
+      "cell": {
+        "key": "0.25:502:1278",
+        "lat": 35.625,
+        "lng": 139.625,
+        "sizeDeg": 0.25
+      },
+      "countryCode": "JP",
+      "location": {
+        "status": "ok",
+        "data": {
+          "name": "渋谷区",
+          "city": "渋谷区",
+          "region": "東京都",
+          "country": "日本",
+          "countryCode": "JP"
+        },
+        "source": "Mapbox",
+        "fetchedAt": "2026-11-29T18:30:05.664Z"
+      },
+      "modules": {
+        "weather": {
+          "status": "ok",
+          "source": "Open-Meteo",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "temperature": 4.5
+        },
+        "airQuality": {
+          "status": "ok",
+          "source": "Open-Meteo / CAMS",
+          "validAt": "2026-11-29T18:00:00.000Z",
+          "usAqi": 76
+        },
+        "earthquakes": {
+          "status": "ok",
+          "source": "USGS",
+          "earthquakes": 0
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "source": "NWS",
+          "reason": "NWS severe-weather alerts cover US locations only."
+        },
+        "astronomy": {
+          "status": "ok",
+          "source": "SunCalc (calculated)",
+          "sunrise": "2026-11-28T21:31:41.565Z",
+          "sunset": "2026-11-29T07:30:29.375Z"
+        },
+        "ocean": {
+          "status": "not_applicable",
+          "source": "Open-Meteo Marine",
+          "reason": "No marine wave data covers this grid cell (usually an inland location)."
+        }
+      }
+    },
+    {
+      "name": "Arctic",
+      "lat": 90,
+      "lng": 0,
+      "http": 200,
+      "elapsedMs": 380,
+      "query": {
+        "lat": 90,
+        "lng": 0
+      },
+      "cell": {
+        "key": "0.25:719:720",
+        "lat": 89.875,
+        "lng": 0.125,
+        "sizeDeg": 0.25
+      },
+      "countryCode": null,
+      "location": {
+        "status": "not_applicable",
+        "reason": "City and country information is unavailable for this point.",
+        "source": "Mapbox"
+      },
+      "modules": {
+        "weather": {
+          "status": "ok",
+          "source": "Open-Meteo",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "temperature": -22.9
+        },
+        "airQuality": {
+          "status": "ok",
+          "source": "Open-Meteo / CAMS",
+          "validAt": "2026-11-29T18:00:00.000Z",
+          "usAqi": 34
+        },
+        "earthquakes": {
+          "status": "ok",
+          "source": "USGS",
+          "earthquakes": 0
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "source": "NWS",
+          "reason": "Country unknown for this location, so US severe-weather alerts can't be checked."
+        },
+        "astronomy": {
+          "status": "ok",
+          "source": "SunCalc (calculated)",
+          "sunrise": null,
+          "sunset": null
+        },
+        "ocean": {
+          "status": "not_applicable",
+          "source": "Open-Meteo Marine",
+          "reason": "No marine wave data covers this grid cell (usually an inland location)."
+        }
+      }
+    },
+    {
+      "name": "Antimeridian",
+      "lat": 0,
+      "lng": 180,
+      "http": 200,
+      "elapsedMs": 178,
+      "query": {
+        "lat": 0,
+        "lng": -180
+      },
+      "cell": {
+        "key": "0.25:360:0",
+        "lat": 0.125,
+        "lng": -179.875,
+        "sizeDeg": 0.25
+      },
+      "countryCode": null,
+      "location": {
+        "status": "not_applicable",
+        "reason": "City and country information is unavailable for this point.",
+        "source": "Mapbox"
+      },
+      "modules": {
+        "weather": {
+          "status": "ok",
+          "source": "Open-Meteo",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "temperature": 28.8
+        },
+        "airQuality": {
+          "status": "ok",
+          "source": "Open-Meteo / CAMS",
+          "validAt": "2026-11-29T18:00:00.000Z",
+          "usAqi": 27
+        },
+        "earthquakes": {
+          "status": "ok",
+          "source": "USGS",
+          "earthquakes": 0
+        },
+        "hazards": {
+          "status": "not_applicable",
+          "source": "NWS",
+          "reason": "Country unknown for this location, so US severe-weather alerts can't be checked."
+        },
+        "astronomy": {
+          "status": "ok",
+          "source": "SunCalc (calculated)",
+          "sunrise": "2026-11-29T17:46:01.051Z",
+          "sunset": "2026-11-30T05:52:47.216Z"
+        },
+        "ocean": {
+          "status": "ok",
+          "source": "Open-Meteo Marine",
+          "validAt": "2026-11-29T18:30:00.000Z",
+          "waveHeight": 2.48
+        }
+      }
+    },
+    {
+      "search": "Atlanta",
+      "http": 200,
+      "results": [
+        {
+          "name": "Atlanta",
+          "lat": 33.750801,
+          "lng": -84.389855
+        },
+        {
+          "name": "Atlanta",
+          "lat": 33.114227,
+          "lng": -94.165929
+        },
+        {
+          "name": "Atlanta University Center",
+          "lat": 33.754695,
+          "lng": -84.412771
+        },
+        {
+          "name": "Atlanta",
+          "lat": 45.004214,
+          "lng": -84.143613
+        },
+        {
+          "name": "Atlanta",
+          "lat": 43.80164,
+          "lng": -115.12708
+        }
+      ]
+    },
+    {
+      "search": "Tokyo",
+      "http": 200,
+      "results": [
+        {
+          "name": "東京都",
+          "lat": 35.688984,
+          "lng": 139.69292
+        },
+        {
+          "name": "Tokyo Prefecture",
+          "lat": 35.68882,
+          "lng": 139.692526
+        },
+        {
+          "name": "Tokyo",
+          "lat": -5.796878,
+          "lng": 142.838161
+        },
+        {
+          "name": "Tokyo Crescent",
+          "lat": 46.375281,
+          "lng": -82.667298
+        },
+        {
+          "name": "Tokyo",
+          "lat": 28.587572,
+          "lng": 77.168993
+        }
+      ]
+    }
+  ]
+}

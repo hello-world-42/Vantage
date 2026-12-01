@@ -1,5 +1,21 @@
 import type { WeatherData } from "@vantage/shared/modules/weather";
-import { fetchOpenMeteoWeather, type WeatherClientOptions } from "./openMeteo.client.js";
+import { fetchOpenMeteoWeather, WeatherClientError, type WeatherClientOptions } from "./openMeteo.client.js";
+
+// The first attempt uses the client's five-second default. This leaves 500 ms
+// before the dashboard's eight-second deadline after a full retry.
+const WEATHER_RETRY_TIMEOUT_MS = 2_500;
+
+async function fetchWeatherWithRetry(lat: number, lng: number, options: WeatherClientOptions) {
+  try {
+    return await fetchOpenMeteoWeather(lat, lng, options);
+  } catch (error) {
+    if (options.timeoutMs !== undefined || options.signal?.aborted ||
+        !(error instanceof WeatherClientError) ||
+        (error.code !== "timeout" && error.code !== "network")) throw error;
+
+    return fetchOpenMeteoWeather(lat, lng, { ...options, timeoutMs: WEATHER_RETRY_TIMEOUT_MS });
+  }
+}
 
 export type WeatherResult = { status: "ok"; source: "Open-Meteo"; data: WeatherData };
 
@@ -9,7 +25,7 @@ export async function fetchWeather(
   lng: number,
   options: WeatherClientOptions = {},
 ): Promise<WeatherResult> {
-  const response = await fetchOpenMeteoWeather(lat, lng, options);
+  const response = await fetchWeatherWithRetry(lat, lng, options);
   const current = response.current;
   return {
     status: "ok", source: "Open-Meteo",

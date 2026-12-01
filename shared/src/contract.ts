@@ -1,5 +1,7 @@
 // Types shared by the frontend and backend.
 // Owner of the ModuleResult/LocationResponse section: Lance (see SPEC.md, Section 5).
+import type { LocationInfo } from "./modules/geo.js";
+export type { LocationInfo } from "./modules/geo.js";
 
 /* ───────────────────────── Geocoding ───────────────────────── */
 
@@ -26,6 +28,9 @@ export interface GeocodeResponse {
  */
 export type ModuleId =
   | "hazards"
+  | "earthquakes"
+  | "wildfires"
+  | "volcanoes"
   | "weather"
   | "airQuality"
   | "astronomy"
@@ -72,6 +77,8 @@ export interface LocationResponse {
   cell: GridCell;
   /** ISO 3166-1 alpha-2 code, or null when the country isn't known yet */
   countryCode: string | null;
+  /** Exact-click administrative context; independent of environmental grid snapping. */
+  location?: ModuleResult<LocationInfo>;
   /** One entry per registered module */
   modules: Partial<Record<ModuleId, ModuleResult>>;
   generatedAt: string;

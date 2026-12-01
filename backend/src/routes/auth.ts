@@ -19,6 +19,7 @@ import {
   type GoogleIdentity,
   type GoogleOAuthProvider,
 } from "../auth/googleOAuth.js";
+import { clearProfileVerification, isRecentGoogleSignIn, profileBinding, setProfileVerification } from "../auth/profileVerification.js";
 import { query } from "../db/client.js";
 import type { User } from "../db/schema.js";
 import {
@@ -31,6 +32,7 @@ const BCRYPT_SALT_ROUNDS = 12;
 const GOOGLE_OAUTH_COOKIE_MAX_AGE_MS = 10 * 60 * 1000;
 const GOOGLE_STATE_COOKIE = "vantage_google_state";
 const GOOGLE_VERIFIER_COOKIE = "vantage_google_verifier";
+const GOOGLE_PROFILE_COOKIE = "vantage_google_profile";
 const GOOGLE_COOKIE_PATH = "/api/auth/google";
 
 const registrationSchema = z.object({
@@ -150,11 +152,15 @@ function googleCookieOptions(): CookieOptions {
   };
 }
 
+function clearGoogleCookie(res: Response, name: string): void {
+  const { maxAge: _maxAge, signed: _signed, ...clearOptions } = googleCookieOptions();
+  res.clearCookie(name, clearOptions);
+}
+
 function clearGoogleOAuthCookies(res: Response): void {
-  const { maxAge: _maxAge, signed: _signed, ...clearOptions } =
-    googleCookieOptions();
-  res.clearCookie(GOOGLE_STATE_COOKIE, clearOptions);
-  res.clearCookie(GOOGLE_VERIFIER_COOKIE, clearOptions);
+  clearGoogleCookie(res, GOOGLE_STATE_COOKIE);
+  clearGoogleCookie(res, GOOGLE_VERIFIER_COOKIE);
+  clearGoogleCookie(res, GOOGLE_PROFILE_COOKIE);
 }
 
 function signedGoogleCookieParser(
@@ -263,6 +269,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     try {
       if (!requireCsrf(req, res, validCookieToken(req))) return;
       clearSessionCookies(res);
+      clearProfileVerification(res);
       res.status(204).send();
     } catch (error) { next(error); }
   });
@@ -315,7 +322,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     try {
       const { email, password } = parsedInput.data;
       const user = await findUserByEmail(email);
-      const passwordMatches = user?.password_hash
+      // bcrypt ignores bytes after the first 72; a longer input is not the same password.
+      const passwordMatches = user?.password_hash && Buffer.byteLength(password, "utf8") <= 72
         ? await bcrypt.compare(password, user.password_hash)
         : false;
 
@@ -341,14 +349,39 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
 
   router.use("/google", signedGoogleCookieParser);
 
-  router.get("/google", async (_req, res, next) => {
+  function beginGoogleRequest(res: Response, { state, codeVerifier }: Awaited<ReturnType<GoogleOAuthProvider["createAuthorizationRequest"]>>) {
+    const options = googleCookieOptions();
+    res.cookie(GOOGLE_STATE_COOKIE, state, options);
+    res.cookie(GOOGLE_VERIFIER_COOKIE, codeVerifier, options);
+  }
+
+  router.get("/google", async (req, res, next) => {
     try {
-      const { authorizationUrl, state, codeVerifier } =
-        await googleOAuth.createAuthorizationRequest();
-      const cookieOptions = googleCookieOptions();
-      res.cookie(GOOGLE_STATE_COOKIE, state, cookieOptions);
-      res.cookie(GOOGLE_VERIFIER_COOKIE, codeVerifier, cookieOptions);
-      res.redirect(authorizationUrl);
+      const authorization = await googleOAuth.createAuthorizationRequest();
+      if (readCookie(req, GOOGLE_PROFILE_COOKIE) !== undefined) clearGoogleCookie(res, GOOGLE_PROFILE_COOKIE);
+      beginGoogleRequest(res, authorization);
+      res.redirect(authorization.authorizationUrl);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/google/profile", async (req, res, next) => {
+    try {
+      const session = validCookieToken(req);
+      const claims = session && verifySessionToken(session);
+      if (!session || !claims) { res.status(401).json({ error: "Unauthorized" }); return; }
+      if (!requireCsrf(req, res, session)) return;
+      const user = await findUserById(claims.userId);
+      if (!user?.google_sub || user.password_hash) {
+        res.status(403).json({ error: "Google verification is available for Google-only accounts" });
+        return;
+      }
+      const authorization = await googleOAuth.createAuthorizationRequest({ verifyProfile: true });
+      beginGoogleRequest(res, authorization);
+      clearProfileVerification(res);
+      res.cookie(GOOGLE_PROFILE_COOKIE, profileBinding(session, user), googleCookieOptions());
+      res.json({ authorizationUrl: authorization.authorizationUrl });
     } catch (error) {
       next(error);
     }
@@ -362,6 +395,13 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       | undefined;
     const expectedState = signedCookies?.[GOOGLE_STATE_COOKIE];
     const codeVerifier = signedCookies?.[GOOGLE_VERIFIER_COOKIE];
+    const profileFlow = readCookie(req, GOOGLE_PROFILE_COOKIE) !== undefined;
+    const expectedBinding = signedCookies?.[GOOGLE_PROFILE_COOKIE];
+    const redirectProfile = (outcome: "verified" | "recent-sign-in" | "unavailable" | "failed") => {
+      const destination = new URL("/globe", frontendUrl());
+      destination.searchParams.set("profileVerify", outcome);
+      res.redirect(303, destination.href);
+    };
 
     clearGoogleOAuthCookies(res);
 
@@ -371,16 +411,34 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       !statesMatch(expectedState, receivedState) ||
       typeof codeVerifier !== "string"
     ) {
+      if (profileFlow) { redirectProfile("failed"); return; }
       res.status(400).json({ error: "Invalid OAuth state" });
       return;
     }
 
     if (!code) {
+      if (profileFlow) { redirectProfile("failed"); return; }
       res.status(400).json({ error: "Google authorization code is required" });
       return;
     }
 
     try {
+      if (profileFlow) {
+        const session = validCookieToken(req);
+        const claims = session && verifySessionToken(session);
+        const user = claims ? await findUserById(claims.userId) : null;
+        if (!session || !user?.google_sub || user.password_hash ||
+            expectedBinding !== profileBinding(session, user)) {
+          redirectProfile("failed");
+          return;
+        }
+        const identity = await googleOAuth.exchangeCode(code, codeVerifier, { nonce: expectedState });
+        if (identity.sub !== user.google_sub) { redirectProfile("failed"); return; }
+        if (identity.authenticatedAt === undefined) { redirectProfile("unavailable"); return; }
+        if (!isRecentGoogleSignIn(identity.authenticatedAt)) { redirectProfile("recent-sign-in"); return; }
+        redirectProfile(setProfileVerification(res, session, user, identity.authenticatedAt) ? "verified" : "failed");
+        return;
+      }
       const destination = frontendUrl().href;
       const identity = await googleOAuth.exchangeCode(code, codeVerifier);
       const user = await resolveGoogleUser(identity);
@@ -390,6 +448,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       issueCsrf(req, res, token, true);
       res.redirect(303, destination);
     } catch (error) {
+      if (profileFlow) { redirectProfile("failed"); return; }
       if (error instanceof GoogleAuthenticationError) {
         res.status(401).json({ error: "Google authentication failed" });
         return;

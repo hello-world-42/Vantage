@@ -1,28 +1,16 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
+import bcrypt from "bcrypt";
 import express, { type Router } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import request from "supertest";
 
 import type { User } from "../db/schema.js";
+import type { GoogleIdentity, GoogleOAuthProvider } from "../auth/googleOAuth.js";
+import { createProfileRouter, type ProfileRepository } from "./profile.js";
 import * as googleOAuthModule from "../auth/googleOAuth.js";
 import { createAuthRouter } from "./auth.js";
-
-interface GoogleIdentity {
-  sub: string;
-  email: string;
-  name: string;
-}
-
-interface GoogleOAuthProvider {
-  createAuthorizationRequest(): Promise<{
-    authorizationUrl: string;
-    state: string;
-    codeVerifier: string;
-  }>;
-  exchangeCode(code: string, codeVerifier: string): Promise<GoogleIdentity>;
-}
 
 type ResolveGoogleUser = (identity: GoogleIdentity) => Promise<User>;
 type CreateGoogleAuthRouter = (options: {
@@ -117,6 +105,8 @@ test("GET /api/auth/google redirects with signed HttpOnly OAuth cookies", async 
   assert.ok(cookies.every((cookie) => cookie.includes("HttpOnly")));
   assert.ok(cookies.every((cookie) => cookie.includes("SameSite=Lax")));
   assert.equal(response.headers.location.includes("token="), false);
+  assert.ok(cookies.every((cookie) => cookie.includes("Path=/api/auth/google")));
+  assert.ok(cookies.every((cookie) => !cookie.includes("Domain=") && !cookie.includes("Secure")));
 });
 
 test("Google callback preserves state/PKCE and redirects with an HttpOnly JWT, never a URL/JSON token", async () => {
@@ -157,6 +147,9 @@ test("Google callback preserves state/PKCE and redirects with an HttpOnly JWT, n
     name: "Google User",
   });
   const cookies = response.headers["set-cookie"] as unknown as string[];
+  for (const name of ["vantage_google_state", "vantage_google_verifier"]) {
+    assert.ok(cookies.some((cookie) => cookie.startsWith(`${name}=;`) && cookie.includes("Path=/api/auth/google") && cookie.includes("1970")));
+  }
   const cookie = cookies.find((value) => value.startsWith("vantage_session="));
   assert.ok(cookie);
   assert.ok(cookie.includes("HttpOnly") && cookie.includes("SameSite=Lax") && cookie.includes("Path=/"));
@@ -251,4 +244,148 @@ test("Google callback returns 409 instead of linking an existing email account",
   assert.deepEqual(response.body, {
     error: "An account with this email already exists",
   });
+});
+
+test('OAuth callback rejects missing state, unsigned cookies, missing code, and consent denial', async () => {
+  let exchanges = 0;
+  const app = createTestApp({ exchangeCode: async () => {
+    exchanges += 1;
+    return { sub: 'subject', email: 'audit@example.com', name: 'Audit' };
+  } });
+  await request(app).get('/api/auth/google/callback').query({ code: 'code' }).expect(400);
+  await request(app).get('/api/auth/google/callback')
+    .set('Cookie', ['vantage_google_state=fixed-oauth-state', 'vantage_google_verifier=unsigned'])
+    .query({ code: 'code', state: 'fixed-oauth-state' }).expect(400);
+  for (const query of [{ state: 'fixed-oauth-state' }, { state: 'fixed-oauth-state', error: 'access_denied' }]) {
+    const agent = request.agent(app);
+    await agent.get('/api/auth/google').expect(302);
+    const result = await agent.get('/api/auth/google/callback').query(query).expect(400);
+    assert.ok((result.headers['set-cookie'] as unknown as string[]).every(cookie => cookie.includes('1970')));
+  }
+  assert.equal(exchanges, 0);
+});
+
+test('OAuth callback cannot be replayed after state cookies are consumed', async () => {
+  let exchanges = 0;
+  const app = createTestApp({ exchangeCode: async () => {
+    exchanges += 1;
+    return { sub: 'google-subject-1', email: 'google@example.com', name: 'Google User' };
+  } });
+  const agent = request.agent(app);
+  await agent.get('/api/auth/google').expect(302);
+  await agent.get('/api/auth/google/callback').query({ code: 'code', state: 'fixed-oauth-state' }).expect(303);
+  await agent.get('/api/auth/google/callback').query({ code: 'code', state: 'fixed-oauth-state' }).expect(400);
+  assert.equal(exchanges, 1);
+});
+
+
+function googleProfileApp() {
+  let user = googleUser();
+  let exchanged = 0;
+  const repository: ProfileRepository = {
+    async findById(id) { return id === user.user_id ? user : null; },
+    async update(id, changes, expectedPasswordHash, expectedEmail) {
+      if (id !== user.user_id || user.password_hash !== expectedPasswordHash ||
+          (expectedEmail && user.email !== expectedEmail)) return null;
+      user = {
+        ...user, email: changes.email ?? user.email, username: changes.username ?? user.username,
+        password_hash: changes.passwordHash ?? user.password_hash,
+      };
+      return user;
+    },
+  };
+  const googleOAuth: GoogleOAuthProvider = {
+    async createAuthorizationRequest(options) {
+      const state = options?.verifyProfile ? "profile-state" : "login-state";
+      return { state, codeVerifier: "fixture-verifier", authorizationUrl: "https://accounts.google.test/" + state };
+    },
+    async exchangeCode(code, verifier, options) {
+      assert.equal(verifier, "fixture-verifier");
+      if (code === "login") {
+        assert.equal(options, undefined);
+        return { sub: user.google_sub!, email: user.email, name: user.username };
+      }
+      exchanged++;
+      assert.equal(options?.nonce, "profile-state");
+      const now = Math.floor(Date.now() / 1000);
+      const authenticatedAt = code === "missing-age" ? undefined : code === "stale" ? now - 600 : now;
+      return { sub: code === "wrong-account" ? "other-sub" : user.google_sub!, email: user.email, name: user.username, authenticatedAt };
+    },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use("/api/auth", createAuthRouter({
+    googleOAuth, findUserById: repository.findById,
+    findUserByEmail: async (email) => email === user.email ? user : null,
+    resolveGoogleUser: async () => user,
+  }));
+  app.use("/api/profile", createProfileRouter({ repository }));
+  return { app, exchanged: () => exchanged, user: () => user };
+}
+
+async function signInGoogle(target: ReturnType<typeof googleProfileApp>["app"]) {
+  const agent = request.agent(target);
+  await agent.get("/api/auth/google").expect(302);
+  await agent.get("/api/auth/google/callback").query({ state: "login-state", code: "login" }).expect(303);
+  return agent;
+}
+
+test("recent verification unlocks Google-only profile changes without replacing the login session", async () => {
+  const fixture = googleProfileApp();
+  const agent = await signInGoogle(fixture.app);
+  const origin = "http://localhost:5173";
+  const csrf = (await agent.get("/api/auth/csrf").expect(200)).body.csrfToken;
+  const mutate = () => agent.put("/api/profile").set("Origin", origin).set("X-CSRF-Token", csrf);
+  await mutate().send({ password: "new-password" }).expect(403);
+  await agent.post("/api/auth/google/profile").set("Origin", origin).expect(403);
+  await agent.post("/api/auth/google/profile").set("Origin", origin).set("X-CSRF-Token", csrf).expect(200);
+  const callback = await agent.get("/api/auth/google/callback").query({ state: "profile-state", code: "fresh" }).expect(303);
+  assert.equal(callback.headers.location, origin + "/globe?profileVerify=verified");
+  const cookies = callback.headers["set-cookie"] as unknown as string[];
+  assert.ok(cookies.some(cookie => cookie.startsWith("vantage_profile_verification=") &&
+    cookie.includes("HttpOnly") && cookie.includes("Path=/api/profile")));
+  assert.ok(cookies.every(cookie => !cookie.startsWith("vantage_session=")));
+
+  const read = await agent.get("/api/profile").expect(200);
+  assert.deepEqual(read.body.credentialVerification, { method: "google", verified: true });
+  const changedEmail = await mutate().send({ email: "changed@example.com" }).expect(200);
+  assert.deepEqual(changedEmail.body.credentialVerification, { method: "google", verified: false });
+  assert.equal(changedEmail.body.user.email, "changed@example.com");
+  await mutate().send({ password: "new-password" }).expect(403);
+  await agent.post("/api/auth/google/profile").set("Origin", origin).set("X-CSRF-Token", csrf).expect(200);
+  await agent.get("/api/auth/google/callback").query({ state: "profile-state", code: "fresh" }).expect(303);
+  const changedPassword = await mutate().send({ password: "new-password" }).expect(200);
+  assert.deepEqual(changedPassword.body.credentialVerification, { method: "password", verified: false });
+  assert.ok(await bcrypt.compare("new-password", fixture.user().password_hash!));
+  assert.equal((await agent.get("/api/auth/session").expect(200)).body.user.id, 51);
+
+  const passwordAgent = request.agent(fixture.app);
+  const guestCsrf = (await passwordAgent.get("/api/auth/csrf").expect(200)).body.csrfToken;
+  const login = await passwordAgent.post("/api/auth/login")
+    .set("Origin", origin).set("X-Auth-Mode", "cookie").set("X-CSRF-Token", guestCsrf)
+    .send({ email: "changed@example.com", password: "new-password" }).expect(200);
+  assert.equal(login.body.user.id, 51);
+  assert.equal(login.body.token, undefined);
+});
+
+test("Google-only credential changes stay locked after stale, missing, wrong-account, and changed-session callbacks", async () => {
+  const fixture = googleProfileApp();
+  const agent = await signInGoogle(fixture.app);
+  const origin = "http://localhost:5173";
+  const csrf = (await agent.get("/api/auth/csrf").expect(200)).body.csrfToken;
+  for (const [code, outcome] of [["stale", "recent-sign-in"], ["missing-age", "unavailable"], ["wrong-account", "failed"]]) {
+    await agent.post("/api/auth/google/profile").set("Origin", origin).set("X-CSRF-Token", csrf).expect(200);
+    const response = await agent.get("/api/auth/google/callback").query({ state: "profile-state", code }).expect(303);
+    assert.equal(new URL(response.headers.location).searchParams.get("profileVerify"), outcome);
+    assert.equal((await agent.get("/api/profile").expect(200)).body.credentialVerification.verified, false);
+  }
+  const start = await agent.post("/api/auth/google/profile").set("Origin", origin).set("X-CSRF-Token", csrf).expect(200);
+  const signedGoogleCookies = (start.headers["set-cookie"] as unknown as string[])
+    .filter(cookie => cookie.startsWith("vantage_google_")).map(cookie => cookie.split(";")[0]);
+  const differentSession = jwt.sign({ userId: 51, role: "user" }, jwtSecret, { jwtid: "another-session", expiresIn: "1h" });
+  const response = await request(fixture.app).get("/api/auth/google/callback")
+    .set("Cookie", [...signedGoogleCookies, "vantage_session=" + differentSession])
+    .query({ state: "profile-state", code: "fresh" }).expect(303);
+  assert.equal(new URL(response.headers.location).searchParams.get("profileVerify"), "failed");
+  assert.equal(fixture.exchanged(), 3);
 });

@@ -88,6 +88,16 @@ test("Google authorization request includes state and an S256 PKCE challenge", a
   assert.match(authorizationUrl.searchParams.get("scope") ?? "", /email/);
 });
 
+test("Google profile verification requests authentication time and an ID token nonce", async () => {
+  const request = await googleOAuthModule.createGoogleOAuthProvider().createAuthorizationRequest({ verifyProfile: true });
+  const authorizationUrl = new URL(request.authorizationUrl);
+  assert.equal(authorizationUrl.searchParams.get("nonce"), request.state);
+  assert.equal(authorizationUrl.searchParams.get("code_challenge_method"), "S256");
+  assert.deepEqual(JSON.parse(authorizationUrl.searchParams.get("claims") ?? "null"), {
+    id_token: { auth_time: { essential: true } },
+  });
+});
+
 test("Google identity requires a verified email and normalizes profile data", () => {
   const identity = parseGoogleIdentity({
     sub: "google-subject-1",

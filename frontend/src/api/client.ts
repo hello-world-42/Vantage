@@ -16,9 +16,9 @@ export class ApiError extends Error {
 
 interface RequestOptions {
   signal?: AbortSignal;
-  /** JWT for protected routes, sent as `Authorization: Bearer`. */
-  token?: string | null;
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  /** Temporary bearer header for the legacy session exchange only. */
+  legacyToken?: string;
   /** Sent as JSON. */
   body?: unknown;
 }
@@ -32,12 +32,17 @@ function readDetails(value: unknown): Record<string, string[]> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-async function request<T>(path: string, { signal, token, method, body }: RequestOptions = {}): Promise<T> {
+async function request<T>(path: string, { signal, method, body, legacyToken }: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (method && method !== 'GET') {
+    const { csrfToken } = await request<{ csrfToken: string }>('/api/auth/csrf', { signal });
+    headers['X-CSRF-Token'] = csrfToken;
+    headers['X-Auth-Mode'] = 'cookie';
+  }
+  if (legacyToken) headers.Authorization = `Bearer ${legacyToken}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(path, { credentials: 'include', method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) {
     // Backend errors look like { error: "message", details?: { field: [..] } }.
     let message = `Request failed (${res.status})`;
@@ -69,16 +74,21 @@ export function getRandomLocation(signal?: AbortSignal): Promise<RandomLocation>
   return request<RandomLocation>('/api/random', { signal });
 }
 
-export async function getFavorites(token: string, signal?: AbortSignal): Promise<Favorite[]> {
-  const data = await request<{ favorites: Favorite[] }>('/api/favorites', { token, signal });
+export async function getFavorites(signal?: AbortSignal): Promise<Favorite[]> {
+  const data = await request<{ favorites: Favorite[] }>('/api/favorites', { signal });
   return data.favorites;
 }
 
-export function deleteFavorite(token: string, id: number): Promise<void> {
-  return request<void>(`/api/favorites/${id}`, { token, method: 'DELETE' });
+export async function createFavorite(location: Pick<Favorite, 'label' | 'latitude' | 'longitude'>, signal?: AbortSignal): Promise<Favorite> {
+  const data = await request<{ favorite: Favorite }>('/api/favorites', { method: 'POST', body: location, signal });
+  return data.favorite;
 }
 
-/** POST /api/auth/login -> { token, user }. 401 = wrong email or password. */
+export function deleteFavorite(id: number): Promise<void> {
+  return request<void>(`/api/favorites/${id}`, { method: 'DELETE' });
+}
+
+/** Cookie login; 401 means wrong email or password. */
 export function login(email: string, password: string, signal?: AbortSignal): Promise<AuthResponse> {
   return request<AuthResponse>('/api/auth/login', { method: 'POST', body: { email, password }, signal });
 }
@@ -89,4 +99,35 @@ export function login(email: string, password: string, signal?: AbortSignal): Pr
  */
 export function register(username: string, email: string, password: string, signal?: AbortSignal): Promise<{ user: AuthUser }> {
   return request<{ user: AuthUser }>('/api/auth/register', { method: 'POST', body: { username, email, password }, signal });
+}
+
+/** Restore identity from the HTTP-only backend session. */
+export function getSession(signal?: AbortSignal): Promise<AuthResponse> {
+  return request<AuthResponse>('/api/auth/session', { signal });
+}
+
+/** Let the server validate a legacy JWT and set a cookie with its remaining lifetime. */
+export function exchangeLegacySession(legacyToken: string, signal?: AbortSignal): Promise<AuthResponse> {
+  return request<AuthResponse>('/api/auth/session', { method: 'POST', legacyToken, signal });
+}
+
+export function logout(): Promise<void> {
+  return request<void>('/api/auth/logout', { method: 'POST' });
+}
+
+interface ProfileResponse {
+  user: AuthUser;
+  credentialVerification?: { method: 'password' | 'google'; verified: boolean };
+}
+
+export function startGoogleProfileVerification(signal?: AbortSignal): Promise<{ authorizationUrl: string }> {
+  return request<{ authorizationUrl: string }>('/api/auth/google/profile', { method: 'POST', signal });
+}
+
+export function getProfile(signal?: AbortSignal): Promise<ProfileResponse> {
+  return request<ProfileResponse>('/api/profile', { signal });
+}
+
+export function updateProfile(changes: { username?: string; email?: string; password?: string; currentPassword?: string }, signal?: AbortSignal): Promise<ProfileResponse> {
+  return request<ProfileResponse>('/api/profile', { method: 'PUT', body: changes, signal });
 }

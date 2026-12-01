@@ -7,7 +7,14 @@
     ".": "./src/contract.ts",
     "./schemas": "./src/schemas.ts",
     "./modules/weather": "./src/modules/weather.ts",
-    "./modules/earthquakes": "./src/modules/earthquakes.ts"
+    "./modules/earthquakes": "./src/modules/earthquakes.ts",
+    "./modules/airQuality": "./src/modules/airQuality.ts",
+    "./modules/astronomy": "./src/modules/astronomy.ts",
+    "./modules/ocean": "./src/modules/ocean.ts",
+    "./modules/hazards": "./src/modules/hazards.ts",
+    "./modules/space": "./src/modules/space.ts",
+    "./modules/hazardActivity": "./src/modules/hazardActivity.ts",
+    "./modules/skyConditions": "./src/modules/skyConditions.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

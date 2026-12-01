@@ -44,6 +44,47 @@ test("service throws typed failures for aggregator isolation", async () => {
   await assert.rejects(fetchWeather(0, 0, { fetch: weatherTransport({}, 503) }), (error: unknown) => error instanceof WeatherClientError && error.code === "http");
 });
 
+test("recovers once from an Open-Meteo timeout for the Sri Lanka grid cell", async () => {
+  let attempts = 0;
+  const completion = fetchWeather(7.125, 80.625, {
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get("latitude"), "7.125");
+      assert.equal(url.searchParams.get("longitude"), "80.625");
+      attempts++;
+      if (attempts === 2) return new Response(JSON.stringify(weatherFixture()));
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    },
+  });
+  // Node's AbortSignal timeout does not keep the test process alive on its own.
+  const keepAlive = setTimeout(() => {}, 6_000);
+  try {
+    const result = await completion;
+    assert.equal(result.data.temperature, 18.5);
+    assert.equal(result.data.dailyUvMax.index, 4.2);
+    assert.equal(attempts, 2);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test("weather retries at most once and respects caller cancellation", async () => {
+  let attempts = 0;
+  const failingTransport: typeof fetch = async () => { attempts++; throw new Error("network issue"); };
+  await assert.rejects(fetchWeather(7.125, 80.625, { fetch: failingTransport }),
+    (error: unknown) => error instanceof WeatherClientError && error.code === "network");
+  assert.equal(attempts, 2);
+
+  const controller = new AbortController();
+  await assert.rejects(fetchWeather(7.125, 80.625, {
+    signal: controller.signal,
+    fetch: async () => { attempts++; controller.abort(); throw new Error("cancelled"); },
+  }), (error: unknown) => error instanceof WeatherClientError && error.code === "aborted");
+  assert.equal(attempts, 3);
+});
+
 test("provider integrates through the existing callback contract and cache without changing registry code", async () => {
   let calls = 0;
   const transport: typeof fetch = async (input) => {

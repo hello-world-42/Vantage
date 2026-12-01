@@ -1,10 +1,16 @@
 // zod schemas for validating request input. Shared so the frontend can reuse them.
 import { z } from "zod";
 
+/** Only a single nonblank scalar can be a coordinate; Number('')/Number(['1']) are misleading. */
+const coordinate = (min: number, max: number) => z.preprocess(
+  (value) => typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? value : undefined,
+  z.coerce.number().min(min).max(max),
+);
+
 /** Query for GET /api/location. Query-string values arrive as strings, so numbers are coerced. */
 export const locationQuerySchema = z.object({
-  lat: z.coerce.number().min(-90).max(90),
-  lng: z.coerce.number().min(-180).max(180),
+  lat: coordinate(-90, 90),
+  lng: coordinate(-180, 180),
   /** Optional ISO country code when the caller already knows it (e.g. from a search result). */
   country: z
     .string()

@@ -144,7 +144,7 @@ function TextField({ id, label, value, error, hint, type = 'text', autoComplete,
 /**
  * Login / Register dialog (Figma screen 05: tabs, then Login with Google, then the form).
  * Email/password calls POST /api/auth/login and /register. Google is a full-page redirect to
- * GET /api/auth/google; see pages/AuthCallbackPage.tsx for the return trip.
+ * GET /api/auth/google; AuthProvider restores the session after the redirect.
  */
 export default function AuthModal({ initialMode, onClose }: AuthModalProps) {
   const uid = useId();
@@ -227,11 +227,13 @@ export default function AuthModal({ initialMode, onClose }: AuthModalProps) {
     try {
       if (mode === 'register') {
         await register(fields.username.trim(), email, fields.password, controller.signal);
+        if (controller.signal.aborted) return;
         registered = true;
       }
       // /register returns no token, so a new account logs in right after.
       const session = await login(email, fields.password, controller.signal);
-      startSession(session.token, session.user);
+      if (controller.signal.aborted) return;
+      startSession(session.user);
       onClose();
     } catch (error) {
       if (controller.signal.aborted) return;

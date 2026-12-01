@@ -47,6 +47,7 @@ export interface NwsClientOptions {
   timeoutMs?: number;
   /** Optional transport injection for tests. Defaults to the native Node fetch. */
   fetch?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 /** Provider result only. The integration owner wraps this in the shared ModuleResult. */
@@ -101,7 +102,8 @@ export async function fetchNwsAlerts(
 
   const url = new URL("https://api.weather.gov/alerts/active");
   url.searchParams.set("point", `${lat},${lng}`);
-  const signal = AbortSignal.timeout(timeoutMs);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const transport = options.fetch ?? fetch;
 
   try {

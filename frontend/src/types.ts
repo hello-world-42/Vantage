@@ -37,8 +37,8 @@ export interface RandomLocation {
   name?: string;
 }
 
-/** Body of a successful POST /api/auth/login (and of the Google redirect once the backend sends it). */
+/** Verified backend session; the JWT remains in an HTTP-only cookie. */
 export interface AuthResponse {
-  token: string;
+  csrfToken: string;
   user: AuthUser;
 }
