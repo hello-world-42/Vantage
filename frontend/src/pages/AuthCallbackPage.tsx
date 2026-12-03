@@ -2,72 +2,42 @@ import { useEffect, useRef, useState } from 'react';
 import TopBar from '../components/TopBar';
 import { useAuth } from '../hooks/useAuth';
 import { useAuthModal } from '../hooks/useAuthModal';
-import { decodeBase64Url, isTokenExpired } from '../lib/jwt';
 import { Link, navigate } from '../router';
-import type { AuthUser } from '../types';
 
 /*
- * Where Google login lands: /auth/callback#token=<jwt>&user=<base64url JSON user>
- * or /auth/callback#error=<code>. The values ride in the URL *fragment* so they never reach a server log.
- *
- * NOT LIVE YET: the backend callback (backend/src/routes/auth.ts, Aamir) still answers with JSON
- * instead of redirecting here. See SPEC.md Section 7 for the proposed change.
+ * Where a failed Google login lands: /auth/callback#error=<code>. A successful Google login sets
+ * the session cookie and goes straight to CLIENT_URL (SPEC 3.7); if someone opens this page while
+ * signed in, it just continues to the globe. No token ever travels in the URL.
  */
 
 const ERROR_MESSAGES: Record<string, string> = {
   conflict: 'An account with this email already exists. Log in with your email and password instead.',
-  failed: 'Google couldn’t confirm your account. Try again.',
+  failed: 'Google didn’t confirm your account (or the sign-in was cancelled). Try again.',
   state: 'The login link expired or was opened in another browser. Try again.',
 };
 const GENERIC_ERROR = 'Google login didn’t finish. Try again.';
 
-function parseUser(raw: string | null): AuthUser | null {
-  if (!raw) return null;
-  try {
-    const u = JSON.parse(decodeBase64Url(raw)) as Record<string, unknown>;
-    if (
-      typeof u.id === 'number' &&
-      typeof u.username === 'string' &&
-      typeof u.email === 'string' &&
-      (u.role === 'user' || u.role === 'admin') &&
-      typeof u.createdAt === 'string'
-    ) {
-      return { id: u.id, username: u.username, email: u.email, role: u.role, createdAt: u.createdAt };
-    }
-  } catch {
-    /* fall through */
-  }
-  return null;
-}
-
 export default function AuthCallbackPage() {
-  const { login } = useAuth();
+  const { user, initializing } = useAuth();
   const { openAuth } = useAuthModal();
-  const handled = useRef(false);
+  const errorCode = useRef<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
+  // Read the error code once, then clear the fragment from the address bar.
+  if (errorCode.current === undefined) {
+    errorCode.current = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('error');
+  }
+
   useEffect(() => {
-    if (handled.current) return; // StrictMode runs effects twice in development
-    handled.current = true;
-
-    const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    // Take the token out of the address bar and history right away.
-    window.history.replaceState(null, '', window.location.pathname);
-
-    const code = params.get('error');
-    if (code) {
-      setError(ERROR_MESSAGES[code] ?? GENERIC_ERROR);
+    if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+    if (errorCode.current) {
+      setError(ERROR_MESSAGES[errorCode.current] ?? GENERIC_ERROR);
       return;
     }
-    const token = params.get('token');
-    const user = parseUser(params.get('user'));
-    if (!token || token.split('.').length !== 3 || isTokenExpired(token) || !user) {
-      setError(GENERIC_ERROR);
-      return;
-    }
-    login(token, user);
-    navigate('/globe', { replace: true });
-  }, [login]);
+    if (initializing) return;
+    if (user) navigate('/globe', { replace: true });
+    else setError(GENERIC_ERROR);
+  }, [initializing, user]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-vt-page text-slate-100">

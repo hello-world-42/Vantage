@@ -17,6 +17,8 @@ interface LocationPanelProps {
   onSelect: (selection: MapSelection) => void;
   /** Opens the login modal, when it exists. */
   onRequestLogin?: () => void;
+  /** The backend named the selected point (reverse geocoding). */
+  onPlaceName?: (location: MapSelection, name: string) => void;
 }
 
 function formatCoords(lat: number, lng: number) {
@@ -30,7 +32,7 @@ function formatCoords(lat: number, lng: number) {
  * Mobile: a bottom sheet. Always mounted and slid off-screen when collapsed, so the transition
  * runs both ways; while collapsed, a small tab brings it back (screen 02).
  */
-export default function LocationPanel({ location, open, onOpen, onClose, onClear, onSelect, onRequestLogin }: LocationPanelProps) {
+export default function LocationPanel({ location, open, onOpen, onClose, onClear, onSelect, onRequestLogin, onPlaceName }: LocationPanelProps) {
   const geometry = {
     '--panel-width': `${PANEL_WIDTH}px`,
     '--panel-margin': `${PANEL_MARGIN}px`,
@@ -93,7 +95,7 @@ export default function LocationPanel({ location, open, onOpen, onClose, onClear
         <div className="flex-1 overflow-y-auto p-5">
           {location ? (
             // keyed so a new point starts fresh instead of briefly showing the old one
-            <LocationDetails key={`${location.lat},${location.lng}`} location={location} />
+            <LocationDetails key={`${location.lat},${location.lng}`} location={location} onRequestLogin={onRequestLogin} onPlaceName={onPlaceName} />
           ) : (
             <DefaultState onSelect={onSelect} onRequestLogin={onRequestLogin} />
           )}

@@ -354,6 +354,17 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
+  // A person who presses "Cancel" on Google, or whose login link expired, lands here in the
+  // browser. Send them to the app's /auth/callback page (which explains the problem) instead of
+  // showing raw JSON. API clients and tests that don't ask for HTML still get the JSON errors.
+  const failGoogleLogin = (req: Request, res: Response, status: number, error: string, code: "state" | "failed" | "conflict") => {
+    if (req.accepts(["json", "html"]) === "html") {
+      res.redirect(303, new URL(`/auth/callback#error=${code}`, frontendUrl()).href);
+      return;
+    }
+    res.status(status).json({ error });
+  };
+
   router.get("/google/callback", async (req, res, next) => {
     const code = getQueryString(req.query.code);
     const receivedState = getQueryString(req.query.state);
@@ -371,12 +382,12 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       !statesMatch(expectedState, receivedState) ||
       typeof codeVerifier !== "string"
     ) {
-      res.status(400).json({ error: "Invalid OAuth state" });
+      failGoogleLogin(req, res, 400, "Invalid OAuth state", "state");
       return;
     }
 
     if (!code) {
-      res.status(400).json({ error: "Google authorization code is required" });
+      failGoogleLogin(req, res, 400, "Google authorization code is required", "failed");
       return;
     }
 
@@ -391,13 +402,11 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       res.redirect(303, destination);
     } catch (error) {
       if (error instanceof GoogleAuthenticationError) {
-        res.status(401).json({ error: "Google authentication failed" });
+        failGoogleLogin(req, res, 401, "Google authentication failed", "failed");
         return;
       }
       if (error instanceof GoogleAccountConflictError) {
-        res
-          .status(409)
-          .json({ error: "An account with this email already exists" });
+        failGoogleLogin(req, res, 409, "An account with this email already exists", "conflict");
         return;
       }
       next(error);

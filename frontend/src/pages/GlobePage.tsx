@@ -22,6 +22,13 @@ export default function GlobePage() {
   // "Back" in the dashboard: forget the location (marker disappears) but keep the panel open.
   const clearSelection = useCallback(() => setSelected(null), []);
 
+  // Clicked and random points have no name; fill it in once the backend has looked it up.
+  const namePlace = useCallback((location: MapSelection, name: string) => {
+    setSelected((current) =>
+      current && current.lat === location.lat && current.lng === location.lng && !current.name ? { ...current, name } : current,
+    );
+  }, []);
+
   const selectSearchResult = useCallback(
     (r: GeocodeResult) => select({ lat: r.lat, lng: r.lng, name: r.name, source: 'search' }),
     [select],
@@ -47,6 +54,7 @@ export default function GlobePage() {
           onClear={clearSelection}
           onSelect={select}
           onRequestLogin={() => openAuth('login')}
+          onPlaceName={namePlace}
         />
       </div>
     </div>

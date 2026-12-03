@@ -2,8 +2,7 @@
 
 > **What this file is for.** This is the single source of truth for the Vantage project. Every teammate, and every coding agent working for a teammate, reads this file **before** making changes and updates it **after**. It says what we're building, how the code is organized, what's done, what's in progress, and **who owns which files right now**, so two people never edit the same file at the same time.
 
-Last updated: 2026-11-15 by Aamir Mohammad (amohammad12, agent-assisted)
-Last updated locally: 2026-11-15 by Mohammed Hussain Shareef Shaik (agent-assisted; uncommitted)
+Last updated: 2026-12-01 by Lance Santiago (LanceSan04), on `feature/lance-testing` (merged with `dev`)
 
 ---
 
@@ -107,12 +106,17 @@ Browser (React)
 
 - **ModuleResult envelope.** Every data module returns one shape with a `status` of `ok`, `not_applicable`, `error` or `disabled`. Defined in `shared/src/contract.ts`.
 - **Aggregator** runs all modules in parallel with `Promise.allSettled`, so one failing API never breaks the dashboard.
-- **Module registry** lists each module's `id`, `scope` (`cell` / `global` / `us-only`), `ttlSeconds` and `fetch` function.
+- **Module registry** lists each module's `id`, `scope` (`cell` / `global` / `cell-and-country`; `us-only` is the old name for `cell-and-country`), `ttlSeconds` and `fetch` function. Modules are built by `create<Name>Module()` in `modules/<area>/<area>.service.ts` (weather's small wrapper lives in the registry).
+- **Combined cards (sub-sources).** A card fed by several providers (hazards, space) uses `aggregator/subSources.ts`: the providers run in parallel and each gets its own `{ status, source, data | reason | message }` row inside the card, so one failing provider shows as "unavailable" in its row instead of failing the card. If every provider fails, the whole card is an `error`. A card with a failed row is cached for only 60 s so it retries soon (`ProviderOutcome.ttlSeconds`).
+- **Country lookup.** The aggregator asks Mohammed's Mapbox reverse geocoder for the country of the cell center (needs `MAPBOX_TOKEN`), cached per cell for 30 days (`aggregator/countryCache.ts`). `?country=` on `/api/location` still overrides it.
 - **Grid snapping.** Coordinates snap to a grid cell (start with 0.25°) and we fetch for the cell **center**. That makes nearby clicks share one cache entry.
 - **Lazy (on-demand) caching, no background jobs.** Data is fetched the first time someone needs it, then cached until its TTL expires. Free hosting sleeps when idle, so scheduled jobs wouldn't run. The `jobs/` folder was removed on purpose; **don't re-add it.**
 - **Singleflight.** Duplicate in-flight requests for the same key share one upstream call.
-- **Timeouts.** Every upstream call is wrapped with a ~5 s `AbortController` timeout (`lib/http.ts`).
-- **Global-list sources** (Launch Library 2, GVP volcanoes) are cached under **one** key and filtered by distance in our code. Never cache them per cell.
+- **Timeouts.** Every upstream call has a ~5 s timeout and stops when the aggregator's `context.signal` aborts. New clients use `fetchJson` / `fetchText` from `lib/http.ts`; the existing NWS, USGS, Open-Meteo and Mapbox clients have their own equivalent timeouts. The aggregator separately caps each whole module at 8 s.
+- **Errors.** `middleware/errorHandler.ts` is the last middleware: unexpected errors become `500 { error: "Something went wrong." }` and are logged server-side only (path, never the query string); safe 4xx errors (bad JSON body, too large) keep their status. Routes pass errors with `next(err)`.
+- **Global-list sources** (Launch Library 2, GVP volcanoes) are cached under **one** key with `cache/globalList.ts`, in their own small cache (`listCache` in `app.ts`) so per-cell entries can't evict them, and filtered by distance in our code (`lib/geo.ts`). Never cache them per cell.
+- **Provider quotas.** `lib/throttle.ts` gives low-quota providers a per-hour budget below their limit (Launch Library 10/h of 15, N2YO 90/h of 100). When it's used up, that provider's row shows unavailable until the window frees up. The budget is per server process.
+- **Rate limits.** `middleware/rateLimit.ts`: 300 requests per 5 min per IP on `/api` (not `/api/health`), and 10 *failed* sign-in attempts per 15 min on `POST /api/auth/login` and `/register`. Both answer `429 { error }` with `Retry-After`. Deployed behind a proxy, set `TRUST_PROXY=1` or every user shares one limit.
 - **Admin can disable providers** through the `data_sources` table. The aggregator checks it and returns `disabled` for those modules.
 - **`app.ts` / `server.ts` split.** `app.ts` builds the Express app (testable without a port); `server.ts` loads env and calls `listen()`.
 - **Auth tokens (task #10 decision; #11 backend implemented).** Store the JWT in an HttpOnly cookie and serve the SPA and `/api` under one origin. Section 3.7 defines the contract and rollout. Google success sets the session cookie and redirects; cookie-mode password login and session/CSRF/logout endpoints are available. Legacy password login still returns JWT JSON without setting a session cookie, and middleware retains Bearer support. `AuthContext` still uses localStorage until Mario integrates the cookie contract. Google's PKCE state/verifier cookies remain separate from the auth cookie.
@@ -123,6 +127,7 @@ Browser (React)
 - The backend loads it in `backend/src/server.ts`; Vite reads it via `envDir` in `frontend/vite.config.ts`.
 - Only variables starting with `VITE_` reach the browser. **Only `VITE_MAPBOX_TOKEN` (public) and `VITE_API_URL` belong there.**
 - Backend port: **3000**. Frontend dev server: **5173**. The Vite proxy forwards `/api` → `localhost:3000`.
+- `TRUST_PROXY` (default 0): number of proxies in front of the backend once deployed (usually 1). `STATIC_DATA_DIR` (optional, relative to the repo root): where the preprocessed grids live; defaults to `data/static`.
 - Auth and the database need `DATABASE_URL`, `JWT_SECRET` (at least 32 characters), and `JWT_EXPIRES_IN`. Google login also needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_CALLBACK_URL`. `env.ts` still treats those as optional at process start so the location aggregator can boot without them; the auth and DB code require them when those routes run.
 
 ### 3.4 Data sources
@@ -140,8 +145,8 @@ Browser (React)
 | Smithsonian GVP | Volcanoes | No | Global list (RSS/CAP) |
 | OpenAQ | Air quality fallback | Yes (`OPENAQ_API_KEY`) | Optional |
 | AstronomyAPI / suncalc | Sun/moon | Yes / No | Prefer `suncalc` (npm, no quota) |
-| VIIRS (EOG) | Light pollution | Account only | **Offline** annual download → preprocess into `data/static/` |
-| SEDAC | Population | Earthdata login | **Offline** download → preprocess into `data/static/` |
+| VIIRS (EOG) | Light pollution | Account only | **Offline**: bundled 2023 grid `data/static/lightPollution.json.gz` (rebuild: `scripts/preprocess-static/README.md`) |
+| SEDAC | Population | Earthdata login | **Offline**: bundled 2020 grid `data/static/population.json.gz` |
 
 ### 3.5 Database (Neon / PostgreSQL)
 
@@ -163,7 +168,7 @@ Connection: `backend/src/db/client.ts` lazy-creates a `pg` pool from `DATABASE_U
 |---|---|---|---|
 | GET | `/api/health` | — | ✅ Done |
 | GET | `/api/geocode?q=` | — | ✅ Implemented locally for KAN-21; mocked tests passed, PR/live check pending |
-| GET | `/api/location?lat=&lng=[&country=]` | — | ✅ Done (hazards module only: NWS alerts) |
+| GET | `/api/location?lat=&lng=[&country=]` | — | ✅ Done. Cards: weather, air quality, hazards (NWS alerts, USGS earthquakes, NASA FIRMS fires, Smithsonian volcanoes), sun & moon, space (aurora, satellite passes, launches), ocean, sky conditions (VIIRS + SEDAC). Data shapes: `shared/src/modules/*.ts` |
 | GET | `/api/random` | — | ✅ KAN-24 implemented locally; offline land-biased selection, proxy HTTP 200 verified, commit/PR pending |
 | POST | `/api/auth/register`, `/api/auth/login` | — | ✅ Done (bcrypt + JWT) |
 | GET | `/api/auth/csrf` | — | ✅ Done (guest/session CSRF bootstrap) |
@@ -171,10 +176,10 @@ Connection: `backend/src/db/client.ts` lazy-creates a `pg` pool from `DATABASE_U
 | POST | `/api/auth/session` | Bearer or cookie + CSRF | ✅ Temporary migration exchange |
 | POST | `/api/auth/logout` | CSRF + Origin | ✅ Done (clears cookies, supports expired JWT) |
 | GET | `/api/auth/google`, `/api/auth/google/callback` | — | ✅ Done (state/PKCE; HttpOnly JWT cookie + redirect to CLIENT_URL) |
-| GET/PUT | `/api/profile` | User | ❌ Not started |
+| GET/PUT | `/api/profile` | User | ✅ Done on `feature/lance-testing`. PUT takes `{ username?, email?, currentPassword?, newPassword? }`; email/password changes need the current password |
 | GET/POST | `/api/favorites` | User | ✅ Done |
 | DELETE | `/api/favorites/:favoriteId` | User | ✅ Done |
-| * | `/api/admin/...` | Admin | ❌ Not started (no UI) |
+| GET, PATCH, DELETE | `/api/admin/data-sources[/:id]`, `/api/admin/users[/:id]` | Admin | ✅ Done on `feature/lance-testing` (no UI). Switch a provider with `PATCH { isEnabled }`; change a role with `PATCH { role }` |
 
 ---
 
@@ -234,36 +239,38 @@ Vantage/
 ├── tsconfig.base.json           ✅ shared strict TS settings
 │
 ├── shared/                      @vantage/shared
-│   ├── package.json             ✅ exports ./src/contract.ts and ./schemas; depends on zod 4
+│   ├── package.json             ✅ exports ./src/contract.ts, ./schemas and ./modules/* ; depends on zod 4
 │   ├── tsconfig.json            ✅
 │   └── src/
 │       ├── contract.ts          ✅ GeocodeResult, ModuleId, ModuleStatus, ModuleResult<T>, GridCell, LocationResponse
+│       ├── modules/             ✅ each card's data shape, one file per module: weather, earthquakes (Mohammed); sources, hazards, astronomy, space, skyConditions (Lance). Import `@vantage/shared/modules/<name>`
 │       └── schemas.ts           ✅ zod: locationQuerySchema, geocodeQuerySchema
 │
 ├── backend/                     @vantage/backend
-│   ├── package.json             ✅ express, helmet, cors, dotenv, zod 4, tsx, pg, bcrypt, jsonwebtoken, google-auth-library, cookie-parser
-│   ├── tsconfig.json            ✅
-│   ├── tests/                   ✅ node:test suites (aggregator, cache, grid, location route, NWS client)
+│   ├── package.json             ✅ express, helmet, cors, dotenv, zod 4, tsx, pg, bcrypt, jsonwebtoken, google-auth-library, cookie-parser, express-rate-limit, suncalc
+│   ├── tsconfig.json            ✅ build · tsconfig.test.json ✅ typecheck incl. tests
+│   ├── scripts/run-tests.mjs    ✅ finds and runs every backend test file (`npm test`)
+│   ├── tests/                   ✅ node:test suites for every module, client, route and helper + fixtures/
 │   └── src/
-│       ├── app.ts               ✅ helmet, CORS, JSON, /api/health, aggregator + /api/location, /api/auth, /api/favorites, 404
+│       ├── app.ts               ✅ helmet, CORS, /api/health, rate limits, JSON, aggregator (+ country lookup) + /api/location, /api/auth, /api/favorites, /api/geocode, /api/random, 404, error handler
 │       ├── server.ts            ✅ listen(env.PORT)
 │       ├── config/env.ts        ✅ loads root .env, validates with zod, exports typed `env`
-│       ├── aggregator/          ✅ moduleRegistry.ts (hazards/NWS registered), aggregateLocation.ts
+│       ├── aggregator/          ✅ moduleRegistry.ts (weather, hazards, astronomy, space, skyConditions), aggregateLocation.ts, subSources.ts, countryCache.ts
 │       ├── auth/                ✅ googleOAuth.ts (+ tests), sessionSecurity.ts (JWT cookie + CSRF helpers)
-│       ├── cache/               ✅ cache.ts, memoryCache.ts, ttlPolicy.ts · ⬜ redisCache.ts
-│       ├── lib/                 ✅ grid.ts, singleflight.ts · ⬜ geo.ts, http.ts, throttle.ts
-│       ├── middleware/          ✅ authenticate, requireRole (+ tests) · ⬜ errorHandler, rateLimit, validate
+│       ├── cache/               ✅ cache.ts, memoryCache.ts, ttlPolicy.ts, globalList.ts · ⬜ redisCache.ts
+│       ├── lib/                 ✅ grid.ts, singleflight.ts, http.ts (fetchJson/fetchText with timeout), geo.ts (distance), throttle.ts (per-provider budget)
+│       ├── middleware/          ✅ authenticate, requireRole (+ tests), errorHandler, rateLimit · ⬜ validate
 │       ├── routes/              ✅ location.ts, auth.ts, favorites.ts (+ tests), geocode.ts + random.ts (local) · ⬜ admin, profile
 │       ├── db/                  ✅ client.ts, schema.ts, migrations/001_initial_schema.sql, 002_seed_data_sources.sql, 003_google_oauth.sql (+ tests)
 │       └── modules/
 │           ├── geo/             ✅ forward/reverse clients, geo.service.ts, randomLocation.service.ts, landMask.ts + offline land data (local)
-│           ├── weather/         ✅ openMeteo.client.ts, weather.service.ts (KAN-23 local, registry wiring pending)
+│           ├── weather/         ✅ openMeteo.client.ts, weather.service.ts (registered as the weather module)
 │           ├── airQuality/      ⬜ airQuality.service.ts, openAq.client.ts, openMeteoAirQuality.client.ts
-│           ├── astronomy/       ⬜ astronomy.service.ts, astronomyApi.client.ts, suncalc.service.ts
-│           ├── hazards/         ✅ nwsAlerts.client.ts (registered), usgsQuakes.client.ts + hazards.service.ts (KAN-32 local, USGS wiring pending) · ⬜ nasaFirms, gvpVolcano clients
+│           ├── astronomy/       ✅ astronomy.service.ts, suncalc.service.ts · ⬜ astronomyApi.client.ts (not needed so far)
+│           ├── hazards/         ✅ hazards.service.ts (one card: NWS, USGS, FIRMS, GVP rows), nwsAlerts, usgsQuakes, nasaFirms + gvpVolcano + hazardActivity.service (Mohammed's)
 │           ├── ocean/           ⬜ ocean.service.ts, openMeteoMarine.client.ts
-│           ├── space/           ⬜ space.service.ts, n2yo, launchLibrary, noaaSwpc clients
-│           └── staticData/      ⬜ staticData.service.ts
+│           ├── space/           ✅ space.service.ts, launchLibrary.client.ts, n2yo.client.ts · ⬜ noaaSwpc.client.ts
+│           └── staticData/      ✅ staticData.service.ts (reads data/static/*.json.gz; skyConditions module)
 │
 ├── frontend/                    @vantage/frontend
 │   ├── package.json             ✅ react 19, vite 8, tailwind 4, mapbox-gl
@@ -291,8 +298,8 @@ Vantage/
 │       ├── lib/jwt.ts           ✅ base64url decode, token-expiry check
 │       └── hooks/               ✅ useAuth.ts, useAuthModal.ts, useLocationData.ts
 │
-├── scripts/preprocess-static/   📁 offline GDAL/Python for VIIRS + SEDAC
-└── data/static/                 📁 generated coarse grids
+├── scripts/preprocess-static/   ✅ build_grids.py + README (Mohammed's; rebuilds the grids)
+└── data/static/                 ✅ lightPollution.json.gz (VIIRS 2023), population.json.gz (SEDAC 2020)
 ```
 
 ### Branches
@@ -316,12 +323,12 @@ cp .env.example .env      # then fill in the keys
 npm run dev               # backend :3000 + frontend :5173
 ```
 
-Other scripts: `npm run dev:backend`, `npm run dev:frontend`, `npm run build`, `npm run typecheck`.
+Other scripts: `npm run dev:backend`, `npm run dev:frontend`, `npm run build`, `npm run typecheck`, `npm test`. GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, tests and build on every PR into `dev` or `main`; see `README.md` for full setup.
 
-Backend tests (from the repo root; a root `npm test` script is coming):
+Backend tests (from the repo root; works the same on Windows):
 
 ```bash
-node --import tsx --test backend/tests/*.test.ts backend/src/**/*.test.ts
+npm test
 ```
 
 Try the aggregator: `http://localhost:3000/api/location?lat=33.75&lng=-84.39&country=US` (needs `NWS_USER_AGENT` in `.env`).
@@ -335,23 +342,24 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 > Format: **Owner** · branch · started · goal · exact files. Remove your entry when done and move it to Section 6.
 > Entries marked *(from sprint plan, confirm)* were assigned in the sprint plan but the owner hasn't confirmed the claim yet. Owners: confirm or edit your entry.
 
-### Lance Santiago (LanceSan04): foundation cleanup
-- **Branch:** `feature/backend-core` · **Started:** 2026-10-29
-- **Goal:** root `npm test` script, JSON error handler, README setup steps. (Backend core steps 1–6 are done; see Section 6.)
+### Lance Santiago (LanceSan04): integration
+- **Branch:** `feature/lance-testing` (experimental demo branch) · **Started:** 2026-11-16
+- **Goal:** merge `feature/lance-testing` (now on top of `dev`, with Aamir's cookie login) into `dev` once Mario and Aamir have reviewed it; then review and merge PRs.
 - **Files:**
-  - `package.json` (root, scripts only)
-  - `backend/src/middleware/errorHandler.ts`
-  - `README.md`
+  - `backend/src/app.ts` (aggregator wiring only)
 - **Shared integration points Lance maintains** (other owners may add their *own* entry, then tell Lance):
-  - `shared/src/contract.ts`: add a new `ModuleId` when you add a module. Put your module's data type in your own file under `shared/src/modules/` instead of editing the envelope types.
+  - `shared/src/contract.ts`: add a new `ModuleId` when you add a module. Put your module's data type in your own file under `shared/src/modules/` (imported as `@vantage/shared/modules/<file>`; the package exports the whole folder) instead of editing the envelope types.
   - `backend/src/aggregator/moduleRegistry.ts`: add your module's entry to `createModuleRegistry()`. Don't change the aggregator itself.
   - `backend/src/cache/ttlPolicy.ts`: one line per module.
 
 **How to add a data module** (the contract every module follows):
-1. Write the client in `backend/src/modules/<area>/`. Return `{ status: "ok", source, data }` or `{ status: "not_applicable", source?, reason }`, and **throw** on failure. Don't read `process.env`; take keys as arguments.
-2. Add an entry in `moduleRegistry.ts` with `id`, `label`, `scope` (`cell` / `global` / `us-only`), `ttlSeconds` (from `ttlPolicy.ts`) and `fetch(context)`. Use `context.cell.lat/lng` (the cell center), not the raw click.
+1. Write the client in `backend/src/modules/<area>/`. Call the API with `fetchJson` / `fetchText` from `lib/http.ts` (pass `context.signal` and a `service` name), validate the body with zod, then return `{ status: "ok", source, data }` or `{ status: "not_applicable", source?, reason }`, and **throw** on failure. Don't read `process.env`; take keys as arguments.
+2. Wrap it in `create<Name>Module()` in `modules/<area>/<area>.service.ts`, returning `{ id, label, scope, ttlSeconds, fetch(context) }` (see `astronomy.service.ts` for the smallest example). Use `context.cell.lat/lng` (the cell center), not the raw click. Add one line for it in `createModuleRegistry()`.
 3. Pass any key it needs from `env` in `app.ts` → `createModuleRegistry({...})`.
 4. The aggregator handles caching, singleflight, timeouts (8 s), the disabled check and turning throws into `{ status: "error" }`.
+5. A low-quota provider gets a `createThrottle(...)`; a worldwide list goes through `createGlobalList(...)` with `listCache`.
+
+**How to add a hazard source** (FIRMS fires, GVP volcanoes): write the client in `modules/hazards/`, add one `SubSource` (`key`, `source`, `label`, `fetch`) to the `sources` array in `createHazardsModule()` (`hazards.service.ts`; `earthquakesSource()` is the example), and add the same key with its data type to `HazardsData` in `shared/src/modules/hazards.ts`. Return `not_applicable` when the source doesn't cover the spot and throw on failure; the card handles the rest. Space sources (NOAA SWPC aurora) work the same way in `space.service.ts` / `SpaceData`.
 
 ### Aamir Mohammad (amohammad12): profile API and data-source admin wiring
 - **Branch:** start a new `feature/...` from `dev` (`feature/database-setup` and `feature/auth` are merged)
@@ -373,22 +381,38 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 ## 6. Completed
 
-### Task #11: backend OAuth cookie handoff and session contract implemented on 2026-11-15
+### Lance: `feature/lance-testing` brought up to date with `dev`, 2026-12-01 (not in `dev` yet)
 
-- **Owner:** Aamir Mohammad (amohammad12, agent-assisted).
-- **Branch:** `feature/oauth-cookie-session`.
-- **Files:** `backend/src/routes/auth.ts`, `backend/src/auth/sessionSecurity.ts`, `backend/src/middleware/authenticate.ts`, targeted auth/session regression tests and existing login/register fixtures, `.env.example`, this spec and `docs/superpowers/plans/2026-11-15-oauth-cookie-session.md`.
-- **Behavior:** Google success keeps state/PKCE validation, sets the HttpOnly/SameSite=Lax JWT cookie (Secure in production), rotates CSRF context and redirects to configured `CLIENT_URL` without a URL/JSON JWT. Session lookup loads the current DB user without extending token expiry. CSRF bootstrap/logout and a temporary Bearer-to-cookie session exchange support Mario's contract. Cookie-authenticated writes require exact Origin and session-bound CSRF; cookie-free legacy password login and Bearer favorites remain available.
-- **Checks:** 53 targeted tests passed across auth registration/login/Google/session, authenticate middleware and favorites; backend TypeScript check and `git diff --check` passed. Separate read-only security review found no concrete code issue; its template URL concern was corrected. **Deferred at user request:** full project test run, live Google consent/redirect and browser verification.
-- **Handoff:** frontend files are unchanged. Mario must wire the Section 3.7 session/CSRF/migration contract; update the real local `.env` and Google authorized redirect URI to use port 5173. Compatibility retirement and production setup remain open.
+- **Owner:** Lance Santiago (LanceSan04, agent-assisted). Team decision: this branch becomes the base for `dev`; Mohammed's `feature/vantage-final-testing` is not merged as-is, but its unique parts were brought over (below, credited in the files).
+- **Merged `dev`** (Aamir's cookie sessions, Mario's PR #9). Backend auth is Aamir's `routes/auth.ts` + `auth/sessionSecurity.ts`; this branch's token-in-URL Google hand-off was removed.
+- **Frontend on cookie sessions:** `context/AuthContext.tsx`, `api/client.ts`, favorites, Save button, profile page, top bar, login modal and `/auth/callback` follow Section 3.7 (see Section 7 item 9). `frontend/src/lib/jwt.ts` removed (the page never sees a token now).
+- **From Mohammed's branch:** NASA FIRMS and Smithsonian GVP clients (`nasaFirms.client.ts`, `gvpVolcano.client.ts`, `hazardActivity.service.ts`, `shared/src/modules/hazardActivity.ts`, their tests), the real VIIRS/SEDAC grids in `data/static/`, `build_grids.py` + README (replacing my `preprocess.py`), and migration `004_add_location_sources.sql`. New dependency: `saxes`. Fires and volcanoes are rows in the hazards card; VIIRS and SEDAC can be switched off separately in the sky card.
+- **Setup change:** `GOOGLE_CALLBACK_URL` is now `http://localhost:5173/api/auth/google/callback` (Aamir's `.env.example`); register that exact URI in Google Cloud. Run `npm run db:migrate` to add the 004 provider rows.
+- **Checks:** 278 backend tests pass; typecheck and build clean, also from a clean `npm ci` copy. Browser walkthrough on a local PostgreSQL passed 16/16: register, HttpOnly cookie not readable by page JS, nothing in localStorage, save, reload keeps the session, unsave, profile rename, logout survives reload, wrong password, login, Google error page, old stored token moved to a cookie. A change without the CSRF token or from another origin gets 403; the admin switch works over cookies. Live data: Kīlauea near Hilo, real light-pollution/population values. **Not verified:** NASA FIRMS live (no key here), real Google sign-in, real Mapbox.
 
-### Task #10: browser JWT storage decision completed on 2026-11-15
+### Lance: demo round on `feature/lance-testing`, 2026-11-16
 
-- **Owner:** Aamir Mohammad (amohammad12, agent-assisted); handoff to Mario Sepriano.
-- **Branch:** `feature/auth-storage-decision`.
-- **Files:** `SPEC.md` only.
-- **Decision:** HttpOnly JWT cookie, one public origin in production, Vite `/api` proxy locally. Section 3.7 records cookie settings, CSRF defenses, login/logout/session/favorites contracts and the staged localStorage/Bearer migration.
-- **Scope:** decision and handoff only. Auth implementation, task #11 callback, migration implementation and testing remain separate steps.
+- **Owner:** Lance Santiago (LanceSan04, agent-assisted). Built on `dev` at `1b58a53` **plus Mario's unmerged `feature/globe`** (auth modal, landing page, router), merged in so the whole flow could be tested. Touches files owned by Mario (`frontend/src/components/**`, `pages/`, `api/client.ts`) and Aamir (`routes/auth.ts`, `routes/profile.ts`, `routes/admin.ts`): owners, please review before this goes to `dev`.
+- **Dashboard cards:** every module now has a real card instead of raw JSON (`frontend/src/components/modules/*`): weather, air quality, hazards (alerts + earthquakes), sun & moon, space (aurora, satellite passes, launches), ocean, sky conditions. Times show in the selected place's time zone.
+- **New data (all keyless):** air quality and ocean (Open-Meteo), aurora chance and Kp (NOAA SWPC). `/api/location` also returns `timeZone` (offline lookup) and `place` (Mapbox, needs `MAPBOX_TOKEN`).
+- **US detection without Mapbox:** `aggregator/offlineCountry.ts` recognises the US from the time zone when Mapbox is missing or fails, so NWS alerts work with no token.
+- **User flows:** save/unsave a place from the dashboard (`SaveLocationButton`), profile page at `/profile` with username, email and password changes, Google sign-in hand-off (Section 7 item 11).
+- **Admin:** provider on/off switch wired to `data_sources`; admin API for data sources and users.
+- **Database:** `npm run db:migrate` (tracks applied files in `schema_migrations`; on a hand-built database it records 001/003 instead of re-running them).
+- **Bug fixed:** login failed with a 500 when `.env` had no `JWT_EXPIRES_IN`, because auth reads `process.env` and missed the default in `config/env.ts`.
+- **Checks:** 261 backend tests pass; typecheck and build clean. Browser walkthrough against a local PostgreSQL: register → auto-login → random place → save → reload → reopen saved → unsave → logout → wrong password → login → profile edits. Admin switch checked live (weather `disabled`, earthquakes row dropped, both restored). Live data for Atlanta, Los Angeles coast, Tromsø and Tokyo. **Not verified:** anything needing a Mapbox token (globe, search, place names), N2YO, real Google sign-in. An independent code review of this round was started but did not finish.
+
+### Lance: foundation cleanup, new cards and integration of Mohammed's providers, completed on 2026-11-15
+
+- **Owner:** Lance Santiago (LanceSan04, agent-assisted).
+- **Branch:** `feature/workspace-scaffold`.
+- **Foundation:** JSON error handler (closes a stack-trace leak on 500s), `lib/http.ts`, root `npm test`, README, GitHub Actions CI (typecheck, tests, build on every PR into `dev`/`main`), rate limits, `tsconfig.test.json` so tests are type-checked.
+- **New cards:** astronomy (suncalc: sun times, twilight, moon phase/rise/set; no key), space (Launch Library 2 upcoming launches with nearby pads within 1,000 km, plus N2YO visible passes for ISS, Tiangong and Hubble when `N2YO_API_KEY` is set), sky conditions (light pollution + population from preprocessed grids; registered only once the grid files exist).
+- **Integration of Mohammed's work:** weather registered as a module; hazards is now one card combining NWS alerts and USGS earthquakes (earthquakes show worldwide, NWS only in the US); his country resolver is wired into the aggregator with a per-cell cache.
+- **Helpers:** `aggregator/subSources.ts`, `aggregator/countryCache.ts`, `cache/globalList.ts`, `lib/geo.ts`, `lib/throttle.ts`.
+- **Static data:** `scripts/preprocess-static/preprocess.py` regrids a VIIRS or SEDAC GeoTIFF into a 0.25° float32 grid in `data/static/` (row 0 = south, same indexing as `lib/grid.ts`). Tested end to end on a synthetic GeoTIFF; not yet run on the real downloads.
+- **Checks:** 231 backend tests pass (61 new; `dev` had 170); typecheck and build clean; a clean `npm ci` copy passes the CI steps with no `.env`. Live: Atlanta, San Francisco, Tokyo and the mid-Atlantic all returned weather, hazards (NWS + USGS, or USGS only outside the US), astronomy and space; the launch list was fetched once and reused. An independent review found no high-severity issues; its six smaller findings were fixed. **Not verified:** N2YO live (no key in the sandbox), the country lookup with a real Mapbox token, the preprocessing on real rasters.
+
 ### KAN-24 random land-biased route verified locally on 2026-11-15
 
 - **Owner:** Mohammed Hussain Shareef Shaik (GitHub username not supplied; agent-assisted).
@@ -451,6 +475,23 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 - **Checks:** 20 new geocoding tests plus the existing 12 NWS tests passed (32 total); workspace typechecks, backend build, and separate geocoding-test typecheck passed. Tests cover the real route/client and frontend API consumer using mocked provider data and dummy credentials. No live Mapbox/browser test or Vite production build was run, to avoid accessing configured API keys/environment files.
 - **Reproduce:** `node --import tsx --test backend/tests/geocoding.client.test.ts backend/tests/geocode.route.test.ts` from the repository root. Real-key search must be checked by the user before calling live frontend verification complete.
 - **Scope:** no aggregator, shared contract/schema, frontend, weather, or reverse-geocoding changes. Existing unrelated local repairs were preserved. Dependency installation used `npm ci --ignore-scripts --no-audit --no-fund` without changing manifests or lockfile.
+
+### Task #11: backend OAuth cookie handoff and session contract implemented on 2026-11-15
+
+- **Owner:** Aamir Mohammad (amohammad12, agent-assisted).
+- **Branch:** `feature/oauth-cookie-session`.
+- **Files:** `backend/src/routes/auth.ts`, `backend/src/auth/sessionSecurity.ts`, `backend/src/middleware/authenticate.ts`, targeted auth/session regression tests and existing login/register fixtures, `.env.example`, this spec and `docs/superpowers/plans/2026-11-15-oauth-cookie-session.md`.
+- **Behavior:** Google success keeps state/PKCE validation, sets the HttpOnly/SameSite=Lax JWT cookie (Secure in production), rotates CSRF context and redirects to configured `CLIENT_URL` without a URL/JSON JWT. Session lookup loads the current DB user without extending token expiry. CSRF bootstrap/logout and a temporary Bearer-to-cookie session exchange support Mario's contract. Cookie-authenticated writes require exact Origin and session-bound CSRF; cookie-free legacy password login and Bearer favorites remain available.
+- **Checks:** 53 targeted tests passed across auth registration/login/Google/session, authenticate middleware and favorites; backend TypeScript check and `git diff --check` passed. Separate read-only security review found no concrete code issue; its template URL concern was corrected. **Deferred at user request:** full project test run, live Google consent/redirect and browser verification.
+- **Handoff:** frontend files are unchanged. Mario must wire the Section 3.7 session/CSRF/migration contract; update the real local `.env` and Google authorized redirect URI to use port 5173. Compatibility retirement and production setup remain open.
+
+### Task #10: browser JWT storage decision completed on 2026-11-15
+
+- **Owner:** Aamir Mohammad (amohammad12, agent-assisted); handoff to Mario Sepriano.
+- **Branch:** `feature/auth-storage-decision`.
+- **Files:** `SPEC.md` only.
+- **Decision:** HttpOnly JWT cookie, one public origin in production, Vite `/api` proxy locally. Section 3.7 records cookie settings, CSRF defenses, login/logout/session/favorites contracts and the staged localStorage/Bearer migration.
+- **Scope:** decision and handoff only. Auth implementation, task #11 callback, migration implementation and testing remain separate steps.
 
 ### Database, authentication, Google OAuth, and Favorites API completed on 2026-10-29
 
@@ -517,6 +558,7 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 | 2026-10-27 | Lance | Backend loads root `.env`; zod upgraded to v4 (security fix); removed `jobs/` | `backend/src/server.ts`, `backend/package.json`, `.env.example` |
 | 2026-10-29 | Mohammed | NWS alerts client + 12 tests | `backend/src/modules/hazards/nwsAlerts.client.ts`, `backend/tests/nwsAlerts.client.test.ts` |
 | 2026-10-29 | Lance | Backend core: shared ModuleResult contract + zod schemas, env validation, grid snapping, memory cache + TTL policy, singleflight, module registry (NWS as hazards), aggregator, `GET /api/location`, 17 tests | `shared/src/contract.ts`, `shared/src/schemas.ts`, `shared/package.json`, `backend/src/config/env.ts`, `backend/src/lib/grid.ts`, `backend/src/lib/singleflight.ts`, `backend/src/cache/cache.ts`, `backend/src/cache/memoryCache.ts`, `backend/src/cache/ttlPolicy.ts`, `backend/src/aggregator/*`, `backend/src/routes/location.ts`, `backend/src/app.ts`, `backend/src/server.ts`, `backend/tests/{aggregator,cache,grid,location.route}.test.ts` |
+| 2026-11-15 | Lance | Error handler, `lib/http.ts`, `npm test`, README, CI, rate limits; astronomy, space and sky-conditions cards; hazards combines NWS + USGS; weather registered; country lookup wired; throttle, distance, global-list and sub-source helpers; static-data preprocessing | see the Lance entry above |
 | 2026-11-14 | Mario | Dashboard panel (default + selected states), Random button, Saved Locations, generic ModuleCard, minimal auth context, location data hook | `frontend/src/components/{LocationPanel,modules,RandomButton,favorites}/**`, `frontend/src/{hooks,context,api,types.ts,App.tsx,main.tsx}`, `Globe.tsx` |
 | 2026-11-15 | Mario | Login/register modal (screen 05), landing page with attribution footer (screen 01), top bar with avatar menu, routes (`/`, `/globe`, `/auth/callback`) | `frontend/src/{components/auth,pages,context,hooks,lib}/**`, `TopBar.tsx`, `Logo.tsx`, `Attribution.tsx`, `router.tsx`, `App.tsx`, `main.tsx`, `api/client.ts` |
 | 2026-11-15 | Mario | Dashboard restyle (floating card, ◀ collapsed tab, zoom pill), landing globe with real continents, darker top bar, original logo restored | `LocationPanel/*`, `Globe.tsx`, `GlobeIllustration.tsx`, `TopBar.tsx`, `Logo.tsx`, `index.css`, `frontend/package.json` |
@@ -535,15 +577,15 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 1. **Geocode shape mismatch resolved locally under KAN-21:** client now returns shared `GeocodeResult`; PR pending. *(Mohammed)*
 2. **Forward route implemented locally under KAN-21:** mocked route/client/frontend-consumer checks passed; live user search check and PR pending. *(Mohammed)*
-3. **Geocoding timeout added locally under KAN-21:** five-second native fetch timeout, including body reading. Adopt `lib/http.ts` when implemented; it is currently empty. *(Mohammed)*
+3. **Geocoding timeout added locally under KAN-21:** five-second native fetch timeout, including body reading. `lib/http.ts` now exists; switching to it is optional since the client's own timeout already works. *(Mohammed)*
 4. **Vite bundle > 500 kB** (Mapbox). Expected; not a problem for now.
-5. **Country resolver implemented locally under KAN-22; production wiring pending.** `reverseGeocode` and `createCountryResolver` are tested with mock responses and the existing aggregator. The integration owner must pass the resolver into `createAggregator` in `app.ts`; until then the backend cannot infer country automatically and `/api/location?country=US` remains the manual override. No live lookup was run because real-key/environment access was prohibited. *(Mohammed completed standalone client/service; Lance wires it in)*
-6. **`data_sources` check isn't wired yet.** The table is seeded, but the aggregator still defaults to "all enabled". It already accepts `isEnabled(id)`; once wired it should read `data_sources.is_enabled`. *(Aamir + Lance)*
+5. **Country lookup is wired** (Lance, 2026-11-15): Mohammed's `createCountryResolver` is passed to the aggregator as `resolveCountry` when `MAPBOX_TOKEN` is set, cached per cell for 30 days. Without the token the country stays unknown unless `?country=` is passed. Not yet checked with a real token. *(Mohammed + Lance)*
+6. **`data_sources` switch is wired** (Lance, 2026-11-16, `feature/lance-testing`): `aggregator/providerSwitch.ts` reads the table (cached 60 s, re-read right after an admin change). A card fed only by a switched-off provider answers `disabled`; combined cards drop that provider's row once the card's cache expires. A database failure counts as "everything on". *(Aamir: please review)*
 7. **`CACHE_DRIVER=redis` isn't implemented**; the app always uses the memory cache for now.
 8. **Random endpoint implemented locally under KAN-24.** Response `{ lat, lng }` matches the frontend's optional-name contract. Offline mask selection, route and existing API consumer tested; frontend proxy returned HTTP 200. User browser interaction and commit/PR remain. See Section 6 for coarse-mask limitations. *(Mohammed)*
-9. **Where the JWT lives in the browser.** `AuthContext` keeps it in `localStorage` so Saved Locations survives reloads. Revisit when the login modal is built (localStorage is readable by any XSS; the alternative is memory-only or an httpOnly cookie). Also undecided: `GET /api/auth/google/callback` returns JSON, so the SPA needs a way to receive the token after the Google redirect. *(Aamir + Mario)*
+9. **Cookie sessions are wired end to end on `feature/lance-testing`** (Lance, 2026-12-01). The frontend uses Aamir's Section 3.7 contract: `GET /api/auth/session` on load, a CSRF token on every change, `X-Auth-Mode: cookie` login, server logout, and a one-time move of an old `vantage.auth` token into a cookie. Nothing auth-related is in `localStorage` any more. Retiring the temporary Bearer compatibility routes is still open. *(Aamir + Mario: please review the frontend half)*
 10. **`/api/location` returns every module in one response**, so the dashboard waits on the slowest module and shows all cards at once. There is no per-module endpoint for progressive loading. Decide whether that's acceptable. *(Lance)*
-11. **Google login can't finish in the browser app yet.** `GET /api/auth/google/callback` (in `backend/src/routes/auth.ts`, Aamir's file) answers with JSON, so after Google the user is left looking at raw JSON. The frontend side is ready at `/auth/callback`. Proposed backend change (Aamir to accept or adjust): on success, `res.redirect(`${env.CLIENT_URL}/auth/callback#token=${token}&user=${base64url(JSON.stringify(sanitizedUser(user)))}`)`; on failure, redirect to `/auth/callback#error=state|failed|conflict` instead of the JSON 400/401/409. The fragment (`#`) keeps the token out of server logs, and the page removes it from the address bar immediately. *(Aamir; frontend by Mario is done)*
+11. **Google login uses Aamir's cookie redirect** (success → cookie + `CLIENT_URL`). My earlier token-in-the-URL hand-off was dropped. One addition to `routes/auth.ts`: when a *browser* hits a failed callback (Cancel on Google, expired link, account conflict), it is redirected to `/auth/callback#error=failed|state|conflict` instead of raw JSON; API clients still get the JSON errors. Not yet run against real Google. *(Aamir: please review)*
 12. **"Forgot password?" (Figma screen 05) has nothing behind it.** There's no reset endpoint, and a reset flow needs an email service plus single-use reset tokens. The link is left out of the modal until the team decides whether to build it (or drops it from the wireframe). *(Aamir for the backend; Mario adds the link)*
 
 ---
@@ -552,13 +594,13 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 Claim an item by moving it to Section 5 with your files.
 
-- **Data modules:** air quality, astronomy (`suncalc`), space (N2YO, Launch Library 2, NOAA SWPC aurora), hazards (USGS, NWS, FIRMS, GVP), ocean (Open-Meteo Marine), static data (VIIRS, SEDAC)
-- **Offline preprocessing:** `scripts/preprocess-static/` for VIIRS + SEDAC → `data/static/`
-- **Middleware still empty:** `errorHandler.ts`, `validate.ts`, `rateLimit.ts` (`authenticate` / `requireRole` are done)
-- **Auth leftovers:** `GET/PUT /api/profile`, Mario's cookie-session integration and compatibility retirement (Section 3.7)
-- **Optional cache pieces:** `cache/redisCache.ts` (Upstash), `lib/throttle.ts` (per-provider throttle)
-- **Frontend:** module components replacing the raw-JSON placeholder (Weather, AirQuality, Astronomy, Hazards, Ocean, SkyConditions, Space), profile page (the avatar menu has no Profile link until it exists), Open-Meteo attribution on the globe page once weather data shows, favorites star in search results (there is currently no way to *add* a favorite from the UI)
-- **Admin API** (no UI): manage users; enable/disable data sources
+- **Data modules:** none outstanding. Fires need `NASA_FIRMS_MAP_KEY` in `.env`; without it that row says so
+- **Static data:** done (Mohammed's real grids are bundled)
+- **Middleware still empty:** `validate.ts` (`authenticate`, `requireRole`, `errorHandler` and `rateLimit` are done)
+- **Auth leftovers:** retire the temporary Bearer/legacy-token compatibility (Section 3.7 step 3), forgot-password
+- **Optional cache pieces:** `cache/redisCache.ts` (Upstash)
+- **Frontend:** favorites star in search results, admin screens (the API exists), mobile polish
+- **Checks nobody has run yet with real keys:** the globe and search with a Mapbox token, place names for clicked points, N2YO satellite passes, Google sign-in end to end
 - **Deployment** (hosting TBD), production OAuth redirect URIs, and an SPA fallback so `/globe` and `/auth/callback` serve `index.html`
 - **Class deliverables:** testing scenarios write-up, sprint reports
 
@@ -568,13 +610,19 @@ Claim an item by moving it to Section 5 with your files.
 
 > Add one line per change: `YYYY-MM-DD · Name (GitHub) · agent-assisted? · what changed`
 
-- 2026-11-15 · Mario Sepriano (hello-world-42) · agent-assisted · Dashboard restyle to the wireframes (floating rounded card, ◀ collapsed tab, split zoom pill), landing globe redrawn with d3-geo + Natural Earth land, darker top bar with glow line, original logo restored. Added frontend deps d3-geo, topojson-client, world-atlas. Updated Sections 2.5, 4, 5, 6.
+- 2026-12-01 · Lance Santiago (LanceSan04) · agent-assisted · Merged `dev` into `feature/lance-testing`: adopted Aamir's cookie sessions and rewired the frontend to them (Section 3.7); Google callback failures now land on `/auth/callback#error=…` in browsers. Brought over Mohammed's NASA FIRMS and volcano clients, the real VIIRS/SEDAC grids, `build_grids.py` and migration 004. 278 tests pass. Updated Sections 3.4, 3.6, 4, 5, 6, 7 (items 9, 11), 8.
 
-- 2026-11-15 · Mario Sepriano (hello-world-42) · agent-assisted · Added the login/register modal (Figma screen 05; wired to `/api/auth/register` + `/login`), landing page with the attribution footer (screen 01), top bar with avatar menu, and routes (`/`, `/globe`, `/auth/callback`). Google return page is ready but needs the backend redirect in Section 7 item 11; "Forgot password?" left out (item 12). Updated Sections 3.6, 4, 5, 6, 7 (items 9, 11, 12), 8.
+- 2026-11-16 · Lance Santiago (LanceSan04) · agent-assisted · On `feature/lance-testing` (includes Mario's unmerged `feature/globe`): dashboard cards for every module; air quality, ocean and aurora data; place name and time zone in `/api/location`; offline US detection; save-a-place button; profile API + page; admin API and the `data_sources` switch; Google callback redirect; `npm run db:migrate`; fixed the missing `JWT_EXPIRES_IN` default. New deps: tz-lookup. 261 tests pass. Updated Sections 3.6, 6, 7 (items 6, 11), 8.
 
 - 2026-11-15 · Aamir Mohammad (amohammad12) · agent-assisted · Implemented #11 backend cookie OAuth redirect, current-user session lookup, signed session-bound CSRF, cookie-mode password login/logout and temporary legacy-token exchange. Kept Bearer compatibility, updated same-origin env template and Mario's handoff. 53 targeted tests and backend typecheck passed; full suite/live verification deferred at user request.
 
 - 2026-11-15 · Aamir Mohammad (amohammad12) · agent-assisted · Completed task #10 decision in SPEC.md only: HttpOnly JWT cookie, same-origin production and local Vite proxy, Secure/SameSite/CSRF policy, Mario's login/logout/session/favorites contract, and staged migration from localStorage/Bearer. Auth code, #11 callback and testing deferred; deployment and compatibility coordination listed in Section 3.7.
+
+- 2026-11-15 · Lance Santiago (LanceSan04) · agent-assisted · Added the error handler, `lib/http.ts`, `npm test`, README, CI and rate limits; added the astronomy, space and sky-conditions cards and the static-data preprocessing script; made hazards one card combining NWS + USGS; registered weather; wired the country lookup. 231 tests pass. New deps: express-rate-limit, suncalc. New env: `TRUST_PROXY`, `STATIC_DATA_DIR`. Shared module types now export `./modules/*`. Updated Sections 3.2, 3.3, 3.6, 4, 5 (my claim, how to add a module or hazard source), 6, 7 (items 3, 5), 8.
+
+- 2026-11-15 · Mario Sepriano (hello-world-42) · agent-assisted · Dashboard restyle to the wireframes (floating rounded card, ◀ collapsed tab, split zoom pill), landing globe redrawn with d3-geo + Natural Earth land, darker top bar with glow line, original logo restored. Added frontend deps d3-geo, topojson-client, world-atlas. Updated Sections 2.5, 4, 5, 6.
+
+- 2026-11-15 · Mario Sepriano (hello-world-42) · agent-assisted · Added the login/register modal (Figma screen 05; wired to `/api/auth/register` + `/login`), landing page with the attribution footer (screen 01), top bar with avatar menu, and routes (`/`, `/globe`, `/auth/callback`). Google return page is ready but needs the backend redirect in Section 7 item 11; "Forgot password?" left out (item 12). Updated Sections 3.6, 4, 5, 6, 7 (items 9, 11, 12), 8.
 
 - 2026-11-15 · Mohammed Hussain Shareef Shaik (GitHub username not supplied) · agent-assisted · Implemented KAN-24 offline land-biased sampling and `/api/random` using public-domain Natural Earth polygons. All 14 new tests and the combined 95-test Person 4 suite passed, plus typechecks/backend build/compiled-asset smoke test. Frontend proxy returned HTTP 200. Updated SPEC after verification; no environment-file/API-key access, no commit/push.
 

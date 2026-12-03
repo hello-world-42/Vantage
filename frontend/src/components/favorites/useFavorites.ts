@@ -6,9 +6,10 @@ type Status = 'idle' | 'loading' | 'ready' | 'error';
 
 /**
  * Loads the signed-in user's saved locations and supports removing one.
- * `onUnauthorized` runs when the API says the token is no longer valid (should log the user out).
+ * `userId` is the signed-in user's id (null for guests); `onUnauthorized` runs when the API says
+ * the session is no longer valid.
  */
-export function useFavorites(token: string | null, onUnauthorized: () => void) {
+export function useFavorites(userId: number | null, onUnauthorized: () => void) {
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [status, setStatus] = useState<Status>('idle');
   const [attempt, setAttempt] = useState(0);
@@ -16,14 +17,14 @@ export function useFavorites(token: string | null, onUnauthorized: () => void) {
   const [removeError, setRemoveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) {
+    if (userId === null) {
       setFavorites([]);
       setStatus('idle');
       return;
     }
     const controller = new AbortController();
     setStatus('loading');
-    getFavorites(token, controller.signal)
+    getFavorites(controller.signal)
       .then((list) => {
         setFavorites(list);
         setStatus('ready');
@@ -34,15 +35,15 @@ export function useFavorites(token: string | null, onUnauthorized: () => void) {
         else setStatus('error');
       });
     return () => controller.abort();
-  }, [token, attempt, onUnauthorized]);
+  }, [userId, attempt, onUnauthorized]);
 
   const remove = useCallback(
     async (id: number) => {
-      if (!token) return;
+      if (userId === null) return;
       setRemoveError(null);
       setRemoving((prev) => new Set(prev).add(id));
       try {
-        await deleteFavorite(token, id);
+        await deleteFavorite(id);
         setFavorites((prev) => prev.filter((f) => f.id !== id));
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onUnauthorized();
@@ -56,7 +57,7 @@ export function useFavorites(token: string | null, onUnauthorized: () => void) {
         });
       }
     },
-    [token, onUnauthorized],
+    [userId, onUnauthorized],
   );
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);

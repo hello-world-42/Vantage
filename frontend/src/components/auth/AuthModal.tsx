@@ -229,16 +229,22 @@ export default function AuthModal({ initialMode, onClose }: AuthModalProps) {
         await register(fields.username.trim(), email, fields.password, controller.signal);
         registered = true;
       }
-      // /register returns no token, so a new account logs in right after.
+      // /register doesn't sign in, so a new account logs in right after (this sets the session cookie).
       const session = await login(email, fields.password, controller.signal);
-      startSession(session.token, session.user);
+      startSession(session.user);
       onClose();
     } catch (error) {
       if (controller.signal.aborted) return;
       if (registered) {
-        // The account exists now; only the follow-up login failed.
+        // The account exists now; only the follow-up login failed. Say why, so a server
+        // problem doesn't look like success.
         setMode('login');
-        setInfo('Your account was created. Log in to continue.');
+        const { message: loginProblem } = describeError(error, 'login');
+        setInfo(
+          loginProblem
+            ? `Your account was created, but logging in failed: ${loginProblem.text}`
+            : 'Your account was created. Log in to continue.',
+        );
         return;
       }
       const { fields: serverFieldErrors, message: serverMessage } = describeError(error, mode);

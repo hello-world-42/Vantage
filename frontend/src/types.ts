@@ -2,7 +2,7 @@
 export interface MapSelection {
   lat: number;
   lng: number;
-  /** Present for search/saved/random results; clicked points have no name until reverse geocoding exists. */
+  /** Present for search/saved results; clicked and random points get one from /api/location's `place` when it's known. */
   name?: string;
   source: 'click' | 'search' | 'random' | 'saved';
 }
@@ -14,6 +14,12 @@ export interface AuthUser {
   email: string;
   role: 'user' | 'admin';
   createdAt: string;
+}
+
+/** The account returned by GET/PUT /api/profile. */
+export interface Profile extends AuthUser {
+  /** Which ways this account can sign in. Google-only accounts have no password to change. */
+  signIn: { password: boolean; google: boolean };
 }
 
 /** One saved location from GET /api/favorites. */
@@ -37,8 +43,8 @@ export interface RandomLocation {
   name?: string;
 }
 
-/** Body of a successful POST /api/auth/login (and of the Google redirect once the backend sends it). */
+/** Body of a successful cookie-mode login and of GET /api/auth/session. The token itself stays in an HttpOnly cookie. */
 export interface AuthResponse {
-  token: string;
   user: AuthUser;
+  csrfToken: string;
 }
