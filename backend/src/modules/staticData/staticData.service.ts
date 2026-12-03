@@ -1,9 +1,9 @@
-// Reads the coarse grids made by scripts/preprocess-static/preprocess.py
-// (light pollution and population) and looks values up by grid cell.
-//
-// The files live in data/static/ at the repo root. A grid that hasn't been generated
-// yet is simply missing: the sky-conditions card then leaves that field out.
+// Reads the offline 0.25° grids in data/static/ (light pollution and population) and looks
+// values up by grid cell. The files are lightPollution.json.gz and population.json.gz, built by
+// scripts/preprocess-static/build_grids.py (Mohammed's, from feature/vantage-final-testing).
+// A grid that isn't there is simply missing: the sky-conditions card then leaves that field out.
 import { existsSync, readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -34,6 +34,18 @@ const metaSchema = z.object({
 
 export type GridMeta = z.infer<typeof metaSchema>;
 
+/** The file format build_grids.py writes: north row first, null = no data. */
+const fileSchema = z.object({
+  version: z.literal(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  west: z.literal(-180),
+  north: z.literal(90),
+  resolutionDegrees: z.number().positive(),
+  year: z.number().int().nullable().optional(),
+  values: z.array(z.number().nullable()),
+});
+
 export interface Grid {
   sizeDeg: number;
   year: number | null;
@@ -58,19 +70,27 @@ export function gridFromValues(values: Float32Array, meta: GridMeta): Grid {
   };
 }
 
-/** Loads `<name>.json` + `<name>.bin` from `dir`, or returns null if the grid isn't there. */
+/** Loads `<name>.json.gz` from `dir`, or returns null if the file isn't there. */
 export function loadGrid(dir: string, name: string): Grid | null {
-  const metaPath = join(dir, `${name}.json`);
-  const binPath = join(dir, `${name}.bin`);
-  if (!existsSync(metaPath) || !existsSync(binPath)) return null;
-
-  const meta = metaSchema.parse(JSON.parse(readFileSync(metaPath, "utf8")));
-  const bytes = readFileSync(binPath);
-  // Copy into an aligned buffer, then read little-endian floats regardless of the machine.
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const values = new Float32Array(bytes.byteLength / 4);
-  for (let i = 0; i < values.length; i++) values[i] = view.getFloat32(i * 4, true);
-  return gridFromValues(values, meta);
+  const path = join(dir, `${name}.json.gz`);
+  if (!existsSync(path)) return null;
+  const file = fileSchema.parse(JSON.parse(gunzipSync(readFileSync(path)).toString("utf8")));
+  if (file.values.length !== file.width * file.height) {
+    throw new Error(`${name}.json.gz has ${file.values.length} values; expected ${file.width} x ${file.height}.`);
+  }
+  // Flip to south-first so a row index matches lib/grid.ts.
+  const values = new Float32Array(file.values.length);
+  for (let fileRow = 0; fileRow < file.height; fileRow++) {
+    const row = file.height - 1 - fileRow;
+    for (let col = 0; col < file.width; col++) {
+      const value = file.values[fileRow * file.width + col];
+      values[row * file.width + col] = value === null ? Number.NaN : value;
+    }
+  }
+  return gridFromValues(values, {
+    format: "vantage-grid-v1", sizeDeg: file.resolutionDegrees, rows: file.height, cols: file.width,
+    dtype: "float32-le", rowOrder: "south-to-north", year: file.year ?? null,
+  });
 }
 
 /**
@@ -93,6 +113,8 @@ export interface SkyConditionsConfig {
   dir?: string;
   /** Injected in tests instead of reading files. */
   grids?: { lightPollution: Grid | null; population: Grid | null };
+  /** Admin switch: "VIIRS" (light pollution) and "SEDAC" (population) can be turned off separately. */
+  isSourceEnabled?: (source: string) => boolean | Promise<boolean>;
 }
 
 /**
@@ -103,12 +125,12 @@ export interface SkyConditionsConfig {
 export function createSkyConditionsModule(config: SkyConditionsConfig = {}): ModuleDefinition<SkyConditionsData> | null {
   const dir = resolveStaticDir(config.dir);
   const grids = config.grids ?? {
-    lightPollution: loadGrid(dir, "light_pollution"),
-    population: loadGrid(dir, "population_density"),
+    lightPollution: loadGrid(dir, "lightPollution"),
+    population: loadGrid(dir, "population"),
   };
   if (!grids.lightPollution && !grids.population) return null;
 
-  const sources = [grids.lightPollution && "VIIRS", grids.population && "SEDAC GPW"].filter(Boolean).join(", ");
+  const sources = [grids.lightPollution && "VIIRS", grids.population && "SEDAC"].filter(Boolean).join(", ");
 
   return {
     id: "skyConditions",
@@ -116,12 +138,14 @@ export function createSkyConditionsModule(config: SkyConditionsConfig = {}): Mod
     scope: "cell",
     ttlSeconds: TTL_SECONDS.skyConditions,
     async fetch({ cell }) {
+      const enabled = config.isSourceEnabled ?? (() => true);
+      const [useViirs, useSedac] = await Promise.all([enabled("VIIRS"), enabled("SEDAC")]);
       const data: SkyConditionsData = {};
-      const radiance = grids.lightPollution?.valueAt(cell.lat, cell.lng) ?? null;
+      const radiance = useViirs ? (grids.lightPollution?.valueAt(cell.lat, cell.lng) ?? null) : null;
       if (grids.lightPollution && radiance !== null) {
         data.lightPollution = { radiance: round(radiance, 2), level: lightPollutionLevel(radiance), year: grids.lightPollution.year };
       }
-      const density = grids.population?.valueAt(cell.lat, cell.lng) ?? null;
+      const density = useSedac ? (grids.population?.valueAt(cell.lat, cell.lng) ?? null) : null;
       if (grids.population && density !== null) {
         data.population = { densityPerKm2: round(density, 1), year: grids.population.year };
       }

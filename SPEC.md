@@ -2,7 +2,7 @@
 
 > **What this file is for.** This is the single source of truth for the Vantage project. Every teammate, and every coding agent working for a teammate, reads this file **before** making changes and updates it **after**. It says what we're building, how the code is organized, what's done, what's in progress, and **who owns which files right now**, so two people never edit the same file at the same time.
 
-Last updated: 2026-11-16 by Lance Santiago (LanceSan04), on `feature/lance-testing`
+Last updated: 2026-12-01 by Lance Santiago (LanceSan04), on `feature/lance-testing` (merged with `dev`)
 
 ---
 
@@ -119,7 +119,7 @@ Browser (React)
 - **Rate limits.** `middleware/rateLimit.ts`: 300 requests per 5 min per IP on `/api` (not `/api/health`), and 10 *failed* sign-in attempts per 15 min on `POST /api/auth/login` and `/register`. Both answer `429 { error }` with `Retry-After`. Deployed behind a proxy, set `TRUST_PROXY=1` or every user shares one limit.
 - **Admin can disable providers** through the `data_sources` table. The aggregator checks it and returns `disabled` for those modules.
 - **`app.ts` / `server.ts` split.** `app.ts` builds the Express app (testable without a port); `server.ts` loads env and calls `listen()`.
-- **Auth tokens.** Email/password login and Google OAuth both return a JWT (`Authorization: Bearer`). Google OAuth uses PKCE plus short-lived signed HttpOnly cookies for `state` and the code verifier only.
+- **Auth tokens (task #10 decision; #11 backend implemented).** Store the JWT in an HttpOnly cookie and serve the SPA and `/api` under one origin. Section 3.7 defines the contract and rollout. Google success sets the session cookie and redirects; cookie-mode password login and session/CSRF/logout endpoints are available. Legacy password login still returns JWT JSON without setting a session cookie, and middleware retains Bearer support. `AuthContext` still uses localStorage until Mario integrates the cookie contract. Google's PKCE state/verifier cookies remain separate from the auth cookie.
 
 ### 3.3 Environment
 
@@ -145,8 +145,8 @@ Browser (React)
 | Smithsonian GVP | Volcanoes | No | Global list (RSS/CAP) |
 | OpenAQ | Air quality fallback | Yes (`OPENAQ_API_KEY`) | Optional |
 | AstronomyAPI / suncalc | Sun/moon | Yes / No | Prefer `suncalc` (npm, no quota) |
-| VIIRS (EOG) | Light pollution | Account only | **Offline** annual download → preprocess into `data/static/` |
-| SEDAC | Population | Earthdata login | **Offline** download → preprocess into `data/static/` |
+| VIIRS (EOG) | Light pollution | Account only | **Offline**: bundled 2023 grid `data/static/lightPollution.json.gz` (rebuild: `scripts/preprocess-static/README.md`) |
+| SEDAC | Population | Earthdata login | **Offline**: bundled 2020 grid `data/static/population.json.gz` |
 
 ### 3.5 Database (Neon / PostgreSQL)
 
@@ -168,17 +168,61 @@ Connection: `backend/src/db/client.ts` lazy-creates a `pg` pool from `DATABASE_U
 |---|---|---|---|
 | GET | `/api/health` | — | ✅ Done |
 | GET | `/api/geocode?q=` | — | ✅ Implemented locally for KAN-21; mocked tests passed, PR/live check pending |
-| GET | `/api/location?lat=&lng=[&country=]` | — | ✅ Done. Cards: weather (Open-Meteo), hazards (NWS + USGS), astronomy (suncalc), space (Launch Library 2 + N2YO), sky conditions (only once `data/static` grids exist). Data shapes: `shared/src/modules/*.ts` |
+| GET | `/api/location?lat=&lng=[&country=]` | — | ✅ Done. Cards: weather, air quality, hazards (NWS alerts, USGS earthquakes, NASA FIRMS fires, Smithsonian volcanoes), sun & moon, space (aurora, satellite passes, launches), ocean, sky conditions (VIIRS + SEDAC). Data shapes: `shared/src/modules/*.ts` |
 | GET | `/api/random` | — | ✅ KAN-24 implemented locally; offline land-biased selection, proxy HTTP 200 verified, commit/PR pending |
 | POST | `/api/auth/register`, `/api/auth/login` | — | ✅ Done (bcrypt + JWT) |
-| POST | `/api/auth/logout` | — | ❌ Not started |
-| GET | `/api/auth/google`, `/api/auth/google/callback` | — | ✅ Done (PKCE; returns the same JWT shape as password login). ⚠️ The callback answers with JSON, so the browser app can't finish Google login yet. See Section 7 item 11 |
+| GET | `/api/auth/csrf` | — | ✅ Done (guest/session CSRF bootstrap) |
+| GET | `/api/auth/session` | Cookie | ✅ Done (authoritative user + CSRF token, no expiry extension) |
+| POST | `/api/auth/session` | Bearer or cookie + CSRF | ✅ Temporary migration exchange |
+| POST | `/api/auth/logout` | CSRF + Origin | ✅ Done (clears cookies, supports expired JWT) |
+| GET | `/api/auth/google`, `/api/auth/google/callback` | — | ✅ Done (state/PKCE; HttpOnly JWT cookie + redirect to CLIENT_URL) |
 | GET/PUT | `/api/profile` | User | ✅ Done on `feature/lance-testing`. PUT takes `{ username?, email?, currentPassword?, newPassword? }`; email/password changes need the current password |
 | GET/POST | `/api/favorites` | User | ✅ Done |
 | DELETE | `/api/favorites/:favoriteId` | User | ✅ Done |
 | GET, PATCH, DELETE | `/api/admin/data-sources[/:id]`, `/api/admin/users[/:id]` | Admin | ✅ Done on `feature/lance-testing` (no UI). Switch a provider with `PATCH { isEnabled }`; change a role with `PATCH { role }` |
 
 ---
+
+### 3.7 Browser auth decision and handoff (task #10, agreed 2026-11-15)
+
+**Status:** #10 decision complete; #11 backend contract implemented on 2026-11-15. Mario's frontend integration and retirement of legacy authentication remain pending. Aamir owns backend auth; Mario owns the frontend integration. This section supersedes the earlier localStorage/Bearer handoff; historical completed-work entries describe their original releases. No routes, auth code or tests were changed for #10 itself.
+
+#### Storage, routing and security
+
+- **JWT storage:** a host-only `vantage_session` cookie, `HttpOnly`, `SameSite=Lax`, `Path=/`, with no `Domain` attribute. `Secure=true` on production HTTPS; `Secure=false` only for local HTTP development. Cookie expiry must not exceed the JWT's remaining lifetime. Retain the existing configured JWT lifetime during migration; do not silently renew on refresh or introduce refresh tokens in this decision.
+- **Production:** one public HTTPS origin serves the SPA and forwards `/api` to Express, even if the services have different internal hosts. **Local:** use `http://localhost:5173` and Vite's existing `/api` proxy to port 3000, including OAuth initiation and the callback URL. Browser code uses relative `/api/...` URLs and `credentials: 'same-origin'`; no direct browser calls to port 3000. Configure Google to allow the public callback URL in each environment.
+- **CORS:** the agreed browser flow is same-origin and needs no cross-origin access. Keep any CORS allowance restricted to the exact configured frontend origin, with credentials enabled; never use a wildcard. CORS is not CSRF protection. Separate public frontend/API origins would require a new routing/security decision, rather than changing `SameSite` to `None` by default.
+- **XSS:** HttpOnly prevents JavaScript reading the JWT, but malicious scripts can still issue authenticated requests. Keep XSS defenses; never expose the final JWT in JSON, URLs, browser storage or frontend state. localStorage was rejected because injected JavaScript can extract the persistent token.
+- **CSRF:** require both an exact allowed public `Origin` and a valid `X-CSRF-Token` on browser `POST`/`PUT`/`PATCH`/`DELETE` requests, including login, registration, logout and favorite mutations. Reject missing/untrusted Origin or missing/invalid CSRF proof with `403 { error: "Invalid CSRF token or origin" }`. Use a signed double-submit token bound to the authenticated session (a separate random pre-login context for guests), not an unsigned cookie/header comparison. Bootstrap via `GET /api/auth/csrf` returning `{ csrfToken }`; the supporting host-only cookie uses `SameSite=Lax`, `Path=/` and the same Secure policy. Keep the returned token in memory, and rotate the CSRF context on login/logout. CSRF tokens are not JWTs. Ordinary GETs remain read-only; Google's callback is the protocol exception and retains its existing state validation and PKCE, not the SPA CSRF header requirement.
+
+Security references: [OWASP browser storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html), [OWASP CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [MDN cookie attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+
+#### Contract for Mario (backend available; frontend wiring pending)
+
+`user` keeps the existing sanitized shape `{ id, username, email, role, createdAt }`. Auth/session and CSRF responses use `Cache-Control: no-store` and never enter shared caches.
+
+| Action | Target contract | Frontend behavior |
+|---|---|---|
+| Bootstrap CSRF | `GET /api/auth/csrf` → `200 { csrfToken }`, also for guests | Fetch before the first mutation; send `X-CSRF-Token` on mutations. |
+| Register | Existing `POST /api/auth/register` JSON input → `201 { user }`; no automatic login | Keep current behavior; send CSRF proof (and `X-Auth-Mode: cookie` for cookie clients), then use the login endpoint. |
+| Log in | Existing `POST /api/auth/login` `{ email, password }` with `X-Auth-Mode: cookie` → `200 { user, csrfToken }` plus auth cookie; invalid credentials remain `401` | Store user and rotated CSRF token in memory; load favorites. Replace `login(token, user)` with an async credential-based login action. |
+| Restore on refresh | `GET /api/auth/session` → `200 { user, csrfToken }`; absent/expired/invalid session → `401 { error: "Unauthorized" }`, clearing an expired/invalid auth cookie | Start in a loading state, then restore user before loading favorites. A network/5xx error is retryable, not proof of logout. This endpoint does not extend JWT expiry. |
+| Log out | `POST /api/auth/logout` with CSRF proof → `204`; clear auth/CSRF cookies using matching path/domain settings, including when the JWT has expired | On success clear user, CSRF token and favorites in memory. On network failure show retry; do not claim server logout succeeded. Obtain a fresh guest CSRF context before another mutation. |
+| Favorites | Existing paths, payloads, user ownership and roles remain unchanged; authenticate by cookie | Gate on restored user, not a token string. Send CSRF header on create/delete. A `401` clears local session/favorites state; a `403` is a CSRF/permission failure, not automatic logout. |
+
+After a CSRF failure, re-bootstrap CSRF and let the user retry; do not automatically replay arbitrary mutations. If the JWT has expired, CSRF bootstrap supplies guest proof so logout can still clear the cookies. Logout clears this browser's cookie; a copied stateless JWT remains valid until expiry without a future revocation mechanism.
+
+For #11, successful Google login now sets the auth cookie and rotates the CSRF context, then sends `303` to the configured `CLIENT_URL` only (no client-supplied redirect). Mario restores state through `GET /api/auth/session`; JWTs never enter redirect URLs or success JSON. OAuth state/verifier checks and PKCE remain in place. Failures retain the existing JSON statuses (`400` state/code, `401` Google verification, `409` email conflict); frontend error presentation is still pending.
+
+#### Migration without breaking password login or favorites
+
+1. **Backend compatibility first (implemented):** cookie/session/CSRF/logout contracts coexist with legacy `{ token, user }` login responses and Bearer authentication. A presented cookie takes precedence; an invalid cookie never falls back to Bearer. Cookie-authenticated mutations always require CSRF; requests authenticated solely by a Bearer header use the temporary legacy path. The frontend selects the cookie-only response with `X-Auth-Mode: cookie` on login (also selected automatically when an auth cookie is presented). Only cookie-free legacy login receives JSON JWT and sets no auth cookie. During this window only, existing cookie-free login/register clients may omit CSRF proof, with exact Origin validation still required; new clients use the full CSRF contract. Existing register and favorites response shapes stay stable.
+2. **Mario's coordinated release:** switch `AuthContext`, API helpers and favorite hooks together to the target contract. On startup try the cookie session first. If absent and `vantage.auth` contains a legacy JWT, use a temporary `POST /api/auth/session` exchange with that Bearer token plus guest CSRF/Origin proof. The server verifies the JWT, loads the authoritative user and sets the cookie with the **original remaining expiry**, returning `{ user, csrfToken }`. Delete localStorage only after a successful cookie-session check; an invalid/expired legacy token requires login, while transient failures preserve it for retry. Never copy cached user identity/role into trusted server state. An existing valid cookie wins over cached localStorage. Then remove the cached entry and stop sending Bearer headers. No favorites database migration is required.
+3. **Retire compatibility separately:** once both owners confirm password login, refresh, logout, OAuth and favorite operations work with cookies, remove the legacy JSON-token response, Bearer acceptance and exchange endpoint. Account for old tabs/cached clients before removal. During the compatibility window JWTs already in localStorage remain exposed to XSS. Require completion of this rollout before calling the cookie implementation complete; #10 itself records only the decision.
+
+**Setup and Mario handoff:** set local `CLIENT_URL=http://localhost:5173` and `GOOGLE_CALLBACK_URL=http://localhost:5173/api/auth/google/callback` in the root `.env`, and register that exact redirect URI in Google Cloud. Use the matching public HTTPS URLs and `NODE_ENV=production` when deployed; route `/api` on the frontend origin. Keep JWT/Google/DB secrets server-side. The real `.env` is not edited by #11. Mario must wire cookie-mode login/registration, CSRF bootstrap/header and rotation, startup session loading, the temporary localStorage exchange/cleanup, cookie-backed favorites and server logout. The legacy frontend still uses token-string gating and cannot display the Google cookie session yet. It must switch those pieces together.
+
+**Open coordination:** choose production hosting/reverse proxy (#56), register production Google redirect URIs (#57), confirm the configured success destination and decide how to display OAuth JSON errors. Mario must adopt the implemented `X-Auth-Mode: cookie` selector; both owners must agree the compatibility deployment/retirement window. JWT lifetime tuning, refresh tokens and server-side revocation remain separate work. Full test-suite and live Google/browser verification are deferred to the next step.
 
 ## 4. Current Project Structure (`dev` branch)
 
@@ -212,7 +256,7 @@ Vantage/
 │       ├── server.ts            ✅ listen(env.PORT)
 │       ├── config/env.ts        ✅ loads root .env, validates with zod, exports typed `env`
 │       ├── aggregator/          ✅ moduleRegistry.ts (weather, hazards, astronomy, space, skyConditions), aggregateLocation.ts, subSources.ts, countryCache.ts
-│       ├── auth/                ✅ googleOAuth.ts (+ tests)
+│       ├── auth/                ✅ googleOAuth.ts (+ tests), sessionSecurity.ts (JWT cookie + CSRF helpers)
 │       ├── cache/               ✅ cache.ts, memoryCache.ts, ttlPolicy.ts, globalList.ts · ⬜ redisCache.ts
 │       ├── lib/                 ✅ grid.ts, singleflight.ts, http.ts (fetchJson/fetchText with timeout), geo.ts (distance), throttle.ts (per-provider budget)
 │       ├── middleware/          ✅ authenticate, requireRole (+ tests), errorHandler, rateLimit · ⬜ validate
@@ -223,10 +267,10 @@ Vantage/
 │           ├── weather/         ✅ openMeteo.client.ts, weather.service.ts (registered as the weather module)
 │           ├── airQuality/      ⬜ airQuality.service.ts, openAq.client.ts, openMeteoAirQuality.client.ts
 │           ├── astronomy/       ✅ astronomy.service.ts, suncalc.service.ts · ⬜ astronomyApi.client.ts (not needed so far)
-│           ├── hazards/         ✅ hazards.service.ts (fetchEarthquakes + the combined card), nwsAlerts.client.ts, usgsQuakes.client.ts · ⬜ nasaFirms, gvpVolcano clients
+│           ├── hazards/         ✅ hazards.service.ts (one card: NWS, USGS, FIRMS, GVP rows), nwsAlerts, usgsQuakes, nasaFirms + gvpVolcano + hazardActivity.service (Mohammed's)
 │           ├── ocean/           ⬜ ocean.service.ts, openMeteoMarine.client.ts
 │           ├── space/           ✅ space.service.ts, launchLibrary.client.ts, n2yo.client.ts · ⬜ noaaSwpc.client.ts
-│           └── staticData/      ✅ staticData.service.ts (grid loader + skyConditions module)
+│           └── staticData/      ✅ staticData.service.ts (reads data/static/*.json.gz; skyConditions module)
 │
 ├── frontend/                    @vantage/frontend
 │   ├── package.json             ✅ react 19, vite 8, tailwind 4, mapbox-gl
@@ -254,8 +298,8 @@ Vantage/
 │       ├── lib/jwt.ts           ✅ base64url decode, token-expiry check
 │       └── hooks/               ✅ useAuth.ts, useAuthModal.ts, useLocationData.ts
 │
-├── scripts/preprocess-static/   📁 offline GDAL/Python for VIIRS + SEDAC
-└── data/static/                 📁 generated coarse grids
+├── scripts/preprocess-static/   ✅ build_grids.py + README (Mohammed's; rebuilds the grids)
+└── data/static/                 ✅ lightPollution.json.gz (VIIRS 2023), population.json.gz (SEDAC 2020)
 ```
 
 ### Branches
@@ -300,7 +344,7 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 ### Lance Santiago (LanceSan04): integration
 - **Branch:** `feature/lance-testing` (experimental demo branch) · **Started:** 2026-11-16
-- **Goal:** get the demo round reviewed by Mario and Aamir and into `dev`; review and merge PRs. (See Section 6 for what the demo round contains.)
+- **Goal:** merge `feature/lance-testing` (now on top of `dev`, with Aamir's cookie login) into `dev` once Mario and Aamir have reviewed it; then review and merge PRs.
 - **Files:**
   - `backend/src/app.ts` (aggregator wiring only)
 - **Shared integration points Lance maintains** (other owners may add their *own* entry, then tell Lance):
@@ -319,10 +363,10 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 ### Aamir Mohammad (amohammad12): profile API and data-source admin wiring
 - **Branch:** start a new `feature/...` from `dev` (`feature/database-setup` and `feature/auth` are merged)
-- **Goal:** profile routes next; then logout if the team wants a server endpoint; then wire `data_sources.is_enabled` into the aggregator with Lance.
+- **Goal:** profile routes next; then wire `data_sources.is_enabled` into the aggregator with Lance. Cookie logout is implemented in #11 (Section 3.7).
 - **Files:**
   - `backend/src/routes/profile.ts`
-  - Next: `backend/src/routes/auth.ts` (logout only, if added), `backend/src/routes/admin.ts`
+  - Next: `backend/src/routes/admin.ts`
 - **Do not edit** Lance's aggregator/cache/contract files without coordinating. The aggregator already accepts `isEnabled(id)`; wiring it to Neon is a joint step (see Section 7).
 
 ### Mario Sepriano: frontend dashboard
@@ -337,7 +381,16 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 ## 6. Completed
 
-### Lance: demo round on `feature/lance-testing`, 2026-11-16 (not in `dev` yet)
+### Lance: `feature/lance-testing` brought up to date with `dev`, 2026-12-01 (not in `dev` yet)
+
+- **Owner:** Lance Santiago (LanceSan04, agent-assisted). Team decision: this branch becomes the base for `dev`; Mohammed's `feature/vantage-final-testing` is not merged as-is, but its unique parts were brought over (below, credited in the files).
+- **Merged `dev`** (Aamir's cookie sessions, Mario's PR #9). Backend auth is Aamir's `routes/auth.ts` + `auth/sessionSecurity.ts`; this branch's token-in-URL Google hand-off was removed.
+- **Frontend on cookie sessions:** `context/AuthContext.tsx`, `api/client.ts`, favorites, Save button, profile page, top bar, login modal and `/auth/callback` follow Section 3.7 (see Section 7 item 9). `frontend/src/lib/jwt.ts` removed (the page never sees a token now).
+- **From Mohammed's branch:** NASA FIRMS and Smithsonian GVP clients (`nasaFirms.client.ts`, `gvpVolcano.client.ts`, `hazardActivity.service.ts`, `shared/src/modules/hazardActivity.ts`, their tests), the real VIIRS/SEDAC grids in `data/static/`, `build_grids.py` + README (replacing my `preprocess.py`), and migration `004_add_location_sources.sql`. New dependency: `saxes`. Fires and volcanoes are rows in the hazards card; VIIRS and SEDAC can be switched off separately in the sky card.
+- **Setup change:** `GOOGLE_CALLBACK_URL` is now `http://localhost:5173/api/auth/google/callback` (Aamir's `.env.example`); register that exact URI in Google Cloud. Run `npm run db:migrate` to add the 004 provider rows.
+- **Checks:** 278 backend tests pass; typecheck and build clean, also from a clean `npm ci` copy. Browser walkthrough on a local PostgreSQL passed 16/16: register, HttpOnly cookie not readable by page JS, nothing in localStorage, save, reload keeps the session, unsave, profile rename, logout survives reload, wrong password, login, Google error page, old stored token moved to a cookie. A change without the CSRF token or from another origin gets 403; the admin switch works over cookies. Live data: Kīlauea near Hilo, real light-pollution/population values. **Not verified:** NASA FIRMS live (no key here), real Google sign-in, real Mapbox.
+
+### Lance: demo round on `feature/lance-testing`, 2026-11-16
 
 - **Owner:** Lance Santiago (LanceSan04, agent-assisted). Built on `dev` at `1b58a53` **plus Mario's unmerged `feature/globe`** (auth modal, landing page, router), merged in so the whole flow could be tested. Touches files owned by Mario (`frontend/src/components/**`, `pages/`, `api/client.ts`) and Aamir (`routes/auth.ts`, `routes/profile.ts`, `routes/admin.ts`): owners, please review before this goes to `dev`.
 - **Dashboard cards:** every module now has a real card instead of raw JSON (`frontend/src/components/modules/*`): weather, air quality, hazards (alerts + earthquakes), sun & moon, space (aurora, satellite passes, launches), ocean, sky conditions. Times show in the selected place's time zone.
@@ -422,6 +475,23 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 - **Checks:** 20 new geocoding tests plus the existing 12 NWS tests passed (32 total); workspace typechecks, backend build, and separate geocoding-test typecheck passed. Tests cover the real route/client and frontend API consumer using mocked provider data and dummy credentials. No live Mapbox/browser test or Vite production build was run, to avoid accessing configured API keys/environment files.
 - **Reproduce:** `node --import tsx --test backend/tests/geocoding.client.test.ts backend/tests/geocode.route.test.ts` from the repository root. Real-key search must be checked by the user before calling live frontend verification complete.
 - **Scope:** no aggregator, shared contract/schema, frontend, weather, or reverse-geocoding changes. Existing unrelated local repairs were preserved. Dependency installation used `npm ci --ignore-scripts --no-audit --no-fund` without changing manifests or lockfile.
+
+### Task #11: backend OAuth cookie handoff and session contract implemented on 2026-11-15
+
+- **Owner:** Aamir Mohammad (amohammad12, agent-assisted).
+- **Branch:** `feature/oauth-cookie-session`.
+- **Files:** `backend/src/routes/auth.ts`, `backend/src/auth/sessionSecurity.ts`, `backend/src/middleware/authenticate.ts`, targeted auth/session regression tests and existing login/register fixtures, `.env.example`, this spec and `docs/superpowers/plans/2026-11-15-oauth-cookie-session.md`.
+- **Behavior:** Google success keeps state/PKCE validation, sets the HttpOnly/SameSite=Lax JWT cookie (Secure in production), rotates CSRF context and redirects to configured `CLIENT_URL` without a URL/JSON JWT. Session lookup loads the current DB user without extending token expiry. CSRF bootstrap/logout and a temporary Bearer-to-cookie session exchange support Mario's contract. Cookie-authenticated writes require exact Origin and session-bound CSRF; cookie-free legacy password login and Bearer favorites remain available.
+- **Checks:** 53 targeted tests passed across auth registration/login/Google/session, authenticate middleware and favorites; backend TypeScript check and `git diff --check` passed. Separate read-only security review found no concrete code issue; its template URL concern was corrected. **Deferred at user request:** full project test run, live Google consent/redirect and browser verification.
+- **Handoff:** frontend files are unchanged. Mario must wire the Section 3.7 session/CSRF/migration contract; update the real local `.env` and Google authorized redirect URI to use port 5173. Compatibility retirement and production setup remain open.
+
+### Task #10: browser JWT storage decision completed on 2026-11-15
+
+- **Owner:** Aamir Mohammad (amohammad12, agent-assisted); handoff to Mario Sepriano.
+- **Branch:** `feature/auth-storage-decision`.
+- **Files:** `SPEC.md` only.
+- **Decision:** HttpOnly JWT cookie, one public origin in production, Vite `/api` proxy locally. Section 3.7 records cookie settings, CSRF defenses, login/logout/session/favorites contracts and the staged localStorage/Bearer migration.
+- **Scope:** decision and handoff only. Auth implementation, task #11 callback, migration implementation and testing remain separate steps.
 
 ### Database, authentication, Google OAuth, and Favorites API completed on 2026-10-29
 
@@ -513,9 +583,9 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 6. **`data_sources` switch is wired** (Lance, 2026-11-16, `feature/lance-testing`): `aggregator/providerSwitch.ts` reads the table (cached 60 s, re-read right after an admin change). A card fed only by a switched-off provider answers `disabled`; combined cards drop that provider's row once the card's cache expires. A database failure counts as "everything on". *(Aamir: please review)*
 7. **`CACHE_DRIVER=redis` isn't implemented**; the app always uses the memory cache for now.
 8. **Random endpoint implemented locally under KAN-24.** Response `{ lat, lng }` matches the frontend's optional-name contract. Offline mask selection, route and existing API consumer tested; frontend proxy returned HTTP 200. User browser interaction and commit/PR remain. See Section 6 for coarse-mask limitations. *(Mohammed)*
-9. **Where the JWT lives in the browser.** Still `localStorage` (key `vantage.auth`), so a login survives reloads; expired tokens are dropped on load. Tradeoff: any XSS could read it. The alternative is an httpOnly cookie, which needs backend changes. Decide before deployment. *(Aamir + Mario)*
+9. **Cookie sessions are wired end to end on `feature/lance-testing`** (Lance, 2026-12-01). The frontend uses Aamir's Section 3.7 contract: `GET /api/auth/session` on load, a CSRF token on every change, `X-Auth-Mode: cookie` login, server logout, and a one-time move of an old `vantage.auth` token into a cookie. Nothing auth-related is in `localStorage` any more. Retiring the temporary Bearer compatibility routes is still open. *(Aamir + Mario: please review the frontend half)*
 10. **`/api/location` returns every module in one response**, so the dashboard waits on the slowest module and shows all cards at once. There is no per-module endpoint for progressive loading. Decide whether that's acceptable. *(Lance)*
-11. **Google login hand-off is implemented** (Lance, 2026-11-16, `feature/lance-testing`) as Mario proposed: with `clientUrl` set, `GET /api/auth/google/callback` redirects to `${CLIENT_URL}/auth/callback#token=…&user=…` or `#error=state|failed|conflict`. Without `clientUrl` (Aamir's existing tests) it still answers JSON. Tested with fakes only; not yet run against real Google. *(Aamir: please review the change to `routes/auth.ts`)*
+11. **Google login uses Aamir's cookie redirect** (success → cookie + `CLIENT_URL`). My earlier token-in-the-URL hand-off was dropped. One addition to `routes/auth.ts`: when a *browser* hits a failed callback (Cancel on Google, expired link, account conflict), it is redirected to `/auth/callback#error=failed|state|conflict` instead of raw JSON; API clients still get the JSON errors. Not yet run against real Google. *(Aamir: please review)*
 12. **"Forgot password?" (Figma screen 05) has nothing behind it.** There's no reset endpoint, and a reset flow needs an email service plus single-use reset tokens. The link is left out of the modal until the team decides whether to build it (or drops it from the wireframe). *(Aamir for the backend; Mario adds the link)*
 
 ---
@@ -524,10 +594,10 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 Claim an item by moving it to Section 5 with your files.
 
-- **Data modules:** hazard sources FIRMS and GVP (plug into `hazards.service.ts`)
-- **Run the preprocessing once on the real files:** `scripts/preprocess-static/preprocess.py` is written and tested on sample data, but needs the real VIIRS VNL and SEDAC GPW downloads (EOG account, Earthdata login). Each output grid is ~4 MB; decide whether to commit them or keep them on the server
+- **Data modules:** none outstanding. Fires need `NASA_FIRMS_MAP_KEY` in `.env`; without it that row says so
+- **Static data:** done (Mohammed's real grids are bundled)
 - **Middleware still empty:** `validate.ts` (`authenticate`, `requireRole`, `errorHandler` and `rateLimit` are done)
-- **Auth leftovers:** `POST /api/auth/logout` (only if the team wants a server endpoint; logout is client-side today), forgot-password
+- **Auth leftovers:** retire the temporary Bearer/legacy-token compatibility (Section 3.7 step 3), forgot-password
 - **Optional cache pieces:** `cache/redisCache.ts` (Upstash)
 - **Frontend:** favorites star in search results, admin screens (the API exists), mobile polish
 - **Checks nobody has run yet with real keys:** the globe and search with a Mapbox token, place names for clicked points, N2YO satellite passes, Google sign-in end to end
@@ -540,7 +610,13 @@ Claim an item by moving it to Section 5 with your files.
 
 > Add one line per change: `YYYY-MM-DD · Name (GitHub) · agent-assisted? · what changed`
 
+- 2026-12-01 · Lance Santiago (LanceSan04) · agent-assisted · Merged `dev` into `feature/lance-testing`: adopted Aamir's cookie sessions and rewired the frontend to them (Section 3.7); Google callback failures now land on `/auth/callback#error=…` in browsers. Brought over Mohammed's NASA FIRMS and volcano clients, the real VIIRS/SEDAC grids, `build_grids.py` and migration 004. 278 tests pass. Updated Sections 3.4, 3.6, 4, 5, 6, 7 (items 9, 11), 8.
+
 - 2026-11-16 · Lance Santiago (LanceSan04) · agent-assisted · On `feature/lance-testing` (includes Mario's unmerged `feature/globe`): dashboard cards for every module; air quality, ocean and aurora data; place name and time zone in `/api/location`; offline US detection; save-a-place button; profile API + page; admin API and the `data_sources` switch; Google callback redirect; `npm run db:migrate`; fixed the missing `JWT_EXPIRES_IN` default. New deps: tz-lookup. 261 tests pass. Updated Sections 3.6, 6, 7 (items 6, 11), 8.
+
+- 2026-11-15 · Aamir Mohammad (amohammad12) · agent-assisted · Implemented #11 backend cookie OAuth redirect, current-user session lookup, signed session-bound CSRF, cookie-mode password login/logout and temporary legacy-token exchange. Kept Bearer compatibility, updated same-origin env template and Mario's handoff. 53 targeted tests and backend typecheck passed; full suite/live verification deferred at user request.
+
+- 2026-11-15 · Aamir Mohammad (amohammad12) · agent-assisted · Completed task #10 decision in SPEC.md only: HttpOnly JWT cookie, same-origin production and local Vite proxy, Secure/SameSite/CSRF policy, Mario's login/logout/session/favorites contract, and staged migration from localStorage/Bearer. Auth code, #11 callback and testing deferred; deployment and compatibility coordination listed in Section 3.7.
 
 - 2026-11-15 · Lance Santiago (LanceSan04) · agent-assisted · Added the error handler, `lib/http.ts`, `npm test`, README, CI and rate limits; added the astronomy, space and sky-conditions cards and the static-data preprocessing script; made hazards one card combining NWS + USGS; registered weather; wired the country lookup. 231 tests pass. New deps: express-rate-limit, suncalc. New env: `TRUST_PROXY`, `STATIC_DATA_DIR`. Shared module types now export `./modules/*`. Updated Sections 3.2, 3.3, 3.6, 4, 5 (my claim, how to add a module or hazard source), 6, 7 (items 3, 5), 8.
 

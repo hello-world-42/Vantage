@@ -88,7 +88,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
 const SUBMIT = 'self-start rounded-lg bg-vt-action px-5 py-2.5 text-sm font-semibold text-white hover:bg-vt-action-hover disabled:cursor-not-allowed disabled:opacity-50';
 
 /** Account details (username, email) plus a change-password form. Lives at /profile. */
-function ProfileForms({ profile, token, onSaved, onUnauthorized }: { profile: Profile; token: string; onSaved: (p: Profile) => void; onUnauthorized: () => void }) {
+function ProfileForms({ profile, onSaved, onUnauthorized }: { profile: Profile; onSaved: (p: Profile) => void; onUnauthorized: () => void }) {
   const [username, setUsername] = useState(profile.username);
   const [email, setEmail] = useState(profile.email);
   const [emailPassword, setEmailPassword] = useState('');
@@ -131,7 +131,7 @@ function ProfileForms({ profile, token, onSaved, onUnauthorized }: { profile: Pr
     if (emailChanged && !emailPassword) return setDetailsErrors({ currentPassword: 'Enter your password to change your email' });
     setSavingDetails(true);
     try {
-      const saved = await updateProfile(token, {
+      const saved = await updateProfile({
         username: username.trim(),
         ...(emailChanged ? { email: email.trim(), currentPassword: emailPassword } : {}),
       });
@@ -158,7 +158,7 @@ function ProfileForms({ profile, token, onSaved, onUnauthorized }: { profile: Pr
     if (Object.keys(errors).length) return setPasswordErrors(errors);
     setSavingPassword(true);
     try {
-      onSaved(await updateProfile(token, { currentPassword, newPassword }));
+      onSaved(await updateProfile({ currentPassword, newPassword }));
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -220,24 +220,25 @@ function ProfileForms({ profile, token, onSaved, onUnauthorized }: { profile: Pr
 }
 
 export default function ProfilePage() {
-  const { token, logout, updateUser } = useAuth();
+  const { user, initializing, invalidateSession, updateUser } = useAuth();
   const { openAuth } = useAuthModal();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!token) return;
+    if (!user) return;
     const controller = new AbortController();
     setLoad({ status: 'loading' });
-    getProfile(token, controller.signal)
+    getProfile(controller.signal)
       .then((profile) => setLoad({ status: 'ready', profile }))
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 401) logout();
+        if (err instanceof ApiError && err.status === 401) invalidateSession();
         else setLoad({ status: 'error' });
       });
     return () => controller.abort();
-  }, [token, attempt, logout]);
+    // Re-fetch only when a different account signs in, not when updateUser swaps the object.
+  }, [user?.id, attempt, invalidateSession]);
 
   function saved(profile: Profile) {
     setLoad({ status: 'ready', profile });
@@ -246,7 +247,13 @@ export default function ProfilePage() {
   }
 
   let content: ReactNode;
-  if (!token) {
+  if (initializing) {
+    content = (
+      <p role="status" className="m-0 text-sm text-vt-muted">
+        Checking your account…
+      </p>
+    );
+  } else if (!user) {
     content = (
       <Card title="Log in to see your profile">
         <button type="button" onClick={() => openAuth('login')} className={SUBMIT}>
@@ -277,7 +284,7 @@ export default function ProfilePage() {
           {profile.role === 'admin' && ' · Admin'}
           {profile.signIn.google && ' · Signs in with Google'}
         </p>
-        <ProfileForms profile={profile} token={token} onSaved={saved} onUnauthorized={logout} />
+        <ProfileForms profile={profile} onSaved={saved} onUnauthorized={invalidateSession} />
       </>
     );
   }

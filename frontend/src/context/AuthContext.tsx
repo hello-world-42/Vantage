@@ -1,82 +1,125 @@
-// Minimal session holder: keeps the JWT + user so protected features (Saved Locations) can use them.
-// There is no login UI yet. The login/register modal should call `login(token, user)` with the
-// `{ token, user }` body returned by POST /api/auth/login (or the Google callback).
-import { createContext, useCallback, useMemo, useState } from 'react';
+// Who is signed in. The session itself is an HttpOnly cookie set by the backend (SPEC 3.7):
+// JavaScript never sees the login token, it only learns *who* is signed in from
+// GET /api/auth/session. Modelled on Hussain's version on feature/vantage-final-testing.
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { isTokenExpired } from '../lib/jwt';
+import { ApiError, exchangeLegacySession, getSession, logout as endServerSession } from '../api/client';
 import type { AuthUser } from '../types';
 
-const STORAGE_KEY = 'vantage.auth';
-
-interface Session {
-  token: string;
-  user: AuthUser;
-}
-
 export interface AuthContextValue {
+  /** The signed-in user, or null for a guest. */
   user: AuthUser | null;
-  token: string | null;
-  login: (token: string, user: AuthUser) => void;
-  logout: () => void;
-  /** Replace the stored user after a profile change (the token stays the same). */
+  /** True until the first session check finishes; don't treat the visitor as a guest yet. */
+  initializing: boolean;
+  /** Set after a successful login (the backend has already set the cookie). */
+  login: (user: AuthUser) => void;
+  /** Asks the server to clear the session cookie. Rejects if the server can't be reached. */
+  logout: () => Promise<void>;
+  /** Forget the user locally after the API answers 401 (session expired or account deleted). */
+  invalidateSession: () => void;
+  /** Replace the user after a profile change. */
   updateUser: (user: AuthUser) => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
-function loadSession(): Session | null {
+/** Where earlier builds of this branch kept the token. Read once to move it into a cookie, then removed. */
+const LEGACY_STORAGE_KEY = 'vantage.auth';
+
+function readLegacy(): string | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<Session>;
-    if (typeof parsed.token === 'string' && parsed.user && typeof parsed.user === 'object') {
-      if (isTokenExpired(parsed.token)) {
-        saveSession(null); // an expired login would only cause a 401 on the first request
-        return null;
-      }
-      return { token: parsed.token, user: parsed.user };
-    }
+    return localStorage.getItem(LEGACY_STORAGE_KEY);
   } catch {
-    /* storage unavailable or corrupted: treat as logged out */
+    return null;
   }
-  return null;
 }
 
-function saveSession(session: Session | null) {
+function clearLegacy() {
   try {
-    if (session) localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-    else localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
-    /* storage unavailable: the session just won't survive a reload */
+    /* storage unavailable */
   }
 }
+
+function legacyToken(raw: string | null): string | null {
+  if (!raw || raw.length > 16_384) return null;
+  try {
+    const token: unknown = (JSON.parse(raw) as { token?: unknown })?.token;
+    return typeof token === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+const isUnauthorized = (error: unknown) => error instanceof ApiError && error.status === 401;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(loadSession);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  // Bumped by every login/logout, so a slow startup check can't overwrite a newer state.
+  const revision = useRef(0);
 
-  const login = useCallback((token: string, user: AuthUser) => {
-    const next = { token, user };
-    saveSession(next);
-    setSession(next);
+  // On startup: restore the cookie session; if there is none but an old stored token exists,
+  // swap it for a cookie once (POST /api/auth/session), then forget the stored token either way.
+  useEffect(() => {
+    const controller = new AbortController();
+    const started = revision.current;
+    const current = () => !controller.signal.aborted && started === revision.current;
+
+    (async () => {
+      try {
+        try {
+          const session = await getSession(controller.signal);
+          if (current()) setUser(session.user);
+          clearLegacy();
+          return;
+        } catch (error) {
+          if (!isUnauthorized(error)) throw error;
+        }
+        const token = legacyToken(readLegacy());
+        clearLegacy();
+        if (!token || !current()) return;
+        try {
+          await exchangeLegacySession(token, controller.signal);
+          const session = await getSession(controller.signal);
+          if (current()) setUser(session.user);
+        } catch (error) {
+          if (!isUnauthorized(error)) throw error;
+        }
+      } catch {
+        // Server unreachable: start as a guest. Logging in again works once it's back.
+      } finally {
+        if (current()) setInitializing(false);
+      }
+    })();
+    return () => controller.abort();
   }, []);
 
-  const logout = useCallback(() => {
-    saveSession(null);
-    setSession(null);
+  const login = useCallback((next: AuthUser) => {
+    revision.current += 1;
+    clearLegacy();
+    setUser(next);
+    setInitializing(false);
   }, []);
 
-  const updateUser = useCallback((user: AuthUser) => {
-    setSession((current) => {
-      if (!current) return current;
-      const next = { token: current.token, user };
-      saveSession(next);
-      return next;
-    });
+  const invalidateSession = useCallback(() => {
+    revision.current += 1;
+    setUser(null);
+    setInitializing(false);
   }, []);
+
+  const logout = useCallback(async () => {
+    await endServerSession();
+    clearLegacy();
+    invalidateSession();
+  }, [invalidateSession]);
+
+  const updateUser = useCallback((next: AuthUser) => setUser((current) => (current ? next : current)), []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user: session?.user ?? null, token: session?.token ?? null, login, logout, updateUser }),
-    [session, login, logout, updateUser],
+    () => ({ user, initializing, login, logout, invalidateSession, updateUser }),
+    [user, initializing, login, logout, invalidateSession, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

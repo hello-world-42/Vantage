@@ -229,9 +229,9 @@ export default function AuthModal({ initialMode, onClose }: AuthModalProps) {
         await register(fields.username.trim(), email, fields.password, controller.signal);
         registered = true;
       }
-      // /register returns no token, so a new account logs in right after.
+      // /register doesn't sign in, so a new account logs in right after (this sets the session cookie).
       const session = await login(email, fields.password, controller.signal);
-      startSession(session.token, session.user);
+      startSession(session.user);
       onClose();
     } catch (error) {
       if (controller.signal.aborted) return;

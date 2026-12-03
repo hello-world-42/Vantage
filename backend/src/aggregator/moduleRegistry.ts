@@ -56,6 +56,9 @@ export interface ModuleDefinition<T = unknown> {
 /** Settings the registry needs from env. Passed in so modules never read process.env. */
 export interface RegistryConfig {
   nwsUserAgent?: string;
+  /** Satellite fire detections need a NASA FIRMS map key. */
+  firmsMapKey?: string;
+  firmsSource?: string;
   /** Satellite passes are left out of the space card when this is missing. */
   n2yoApiKey?: string;
   /**
@@ -91,12 +94,12 @@ export function createModuleRegistry(config: RegistryConfig): ModuleDefinition[]
   const modules: Array<ModuleDefinition | null> = [
     weatherModule(),
     createAirQualityModule(),
-    createHazardsModule({ nwsUserAgent: config.nwsUserAgent, logError: config.logError, isSourceEnabled: config.isSourceEnabled }),
+    createHazardsModule({ nwsUserAgent: config.nwsUserAgent, firmsMapKey: config.firmsMapKey, firmsSource: config.firmsSource, logError: config.logError, isSourceEnabled: config.isSourceEnabled }),
     createAstronomyModule(),
     createSpaceModule({ cache: config.listCache, cellCache: config.cellCache, n2yoApiKey: config.n2yoApiKey, logError: config.logError, isSourceEnabled: config.isSourceEnabled }),
     createOceanModule(),
     // null until scripts/preprocess-static has generated data/static/*.bin
-    createSkyConditionsModule({ dir: config.staticDataDir }),
+    createSkyConditionsModule({ dir: config.staticDataDir, isSourceEnabled: config.isSourceEnabled }),
   ];
   return modules.filter((module): module is ModuleDefinition => module !== null);
 }

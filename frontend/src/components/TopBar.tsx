@@ -8,6 +8,7 @@ import Logo from './Logo';
 function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -68,7 +69,9 @@ function AccountMenu() {
             role="menuitem"
             onClick={() => {
               setOpen(false);
-              logout();
+              setLogoutFailed(false);
+              // The server clears the session cookie; if it can't be reached, stay signed in and say so.
+              logout().catch(() => setLogoutFailed(true));
             }}
             className="w-full rounded-lg px-3 py-2 text-left text-sm text-slate-100 hover:bg-white/10"
           >
@@ -76,13 +79,18 @@ function AccountMenu() {
           </button>
         </div>
       )}
+      {logoutFailed && (
+        <p role="alert" className="absolute right-0 top-full z-40 mt-2 w-60 rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-200">
+          Couldn’t log out. Check your connection and try again.
+        </p>
+      )}
     </div>
   );
 }
 
 /** Top bar from the Figma screens: wordmark on the left; Log in / Register or the avatar on the right. */
 export default function TopBar() {
-  const { user } = useAuth();
+  const { user, initializing } = useAuth();
   const { openAuth } = useAuthModal();
 
   return (
@@ -90,7 +98,10 @@ export default function TopBar() {
       {/* Hairline glow along the bottom edge: brightest in the middle, fading out at the sides. */}
       <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-vt-blue/60 to-transparent" />
       <Logo />
-      {user ? (
+      {initializing ? (
+        // Checking the session cookie: show nothing rather than flash "Log in" at a signed-in user.
+        <span aria-hidden="true" className="size-9" />
+      ) : user ? (
         <AccountMenu />
       ) : (
         <div className="flex items-center gap-2">

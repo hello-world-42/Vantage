@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
 import cookieParser from "cookie-parser";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
   Router,
   type CookieOptions,
@@ -21,6 +21,11 @@ import {
 } from "../auth/googleOAuth.js";
 import { query } from "../db/client.js";
 import type { User } from "../db/schema.js";
+import {
+  bearerToken, clearSessionCookies, frontendUrl, issueCsrf, readCookie,
+  requireBrowserOrigin, requireCsrf, SESSION_COOKIE, setSessionCookie,
+  validCookieToken, verifySessionToken,
+} from "../auth/sessionSecurity.js";
 
 const BCRYPT_SALT_ROUNDS = 12;
 const GOOGLE_OAUTH_COOKIE_MAX_AGE_MS = 10 * 60 * 1000;
@@ -62,14 +67,9 @@ type FindUserByEmail = (email: string) => Promise<User | null>;
 export interface AuthRouterOptions {
   insertUser?: InsertUser;
   findUserByEmail?: FindUserByEmail;
+  findUserById?: (userId: number) => Promise<User | null>;
   googleOAuth?: GoogleOAuthProvider;
   resolveGoogleUser?: (identity: GoogleIdentity) => Promise<User>;
-  /**
-   * The frontend's origin (env.CLIENT_URL). When set, the Google callback redirects the
-   * browser to `${clientUrl}/auth/callback#token=...&user=...` (or `#error=...`) so the
-   * single-page app can finish the login. When omitted it answers with JSON, as before.
-   */
-  clientUrl?: string;
 }
 
 async function insertUserIntoDatabase(user: NewUserRecord): Promise<RegisteredUserRow> {
@@ -100,6 +100,14 @@ async function findUserByEmailInDatabase(email: string): Promise<User | null> {
   return result.rows[0] ?? null;
 }
 
+async function findUserByIdInDatabase(userId: number): Promise<User | null> {
+  const result = await query<User>(
+    `SELECT user_id, username, email, password_hash, google_sub, role, created_at
+     FROM users WHERE user_id = $1 LIMIT 1`, [userId],
+  );
+  return result.rows[0] ?? null;
+}
+
 function signUserToken(user: User): string {
   const secret = process.env.JWT_SECRET?.trim();
   if (!secret) {
@@ -117,6 +125,7 @@ function signUserToken(user: User): string {
     {
       algorithm: "HS256",
       expiresIn: expiresIn as SignOptions["expiresIn"],
+      jwtid: randomUUID(),
     },
   );
 }
@@ -185,15 +194,80 @@ function sanitizedUser(user: RegisteredUserRow) {
   };
 }
 
+function cookieMode(req: Request): boolean {
+  return req.get("X-Auth-Mode") === "cookie" || readCookie(req, SESSION_COOKIE) !== undefined;
+}
+
+function protectLoginOrRegister(req: Request, res: Response, next: NextFunction): void {
+  try {
+    const allowed = cookieMode(req) || req.get("X-CSRF-Token") !== undefined
+      ? requireCsrf(req, res, validCookieToken(req)) : requireBrowserOrigin(req, res);
+    if (allowed) next();
+  } catch (error) {
+    next(error);
+  }
+}
+
 export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const router = Router();
   const insertUser = options.insertUser ?? insertUserIntoDatabase;
   const findUserByEmail = options.findUserByEmail ?? findUserByEmailInDatabase;
+  const findUserById = options.findUserById ?? findUserByIdInDatabase;
   const googleOAuth = options.googleOAuth ?? createGoogleOAuthProvider();
   const resolveGoogleUser =
     options.resolveGoogleUser ?? resolveGoogleUserFromDatabase;
 
-  router.post("/register", async (req, res, next) => {
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  router.get("/csrf", (req, res, next) => {
+    try {
+      res.json({ csrfToken: issueCsrf(req, res, validCookieToken(req)) });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/session", async (req, res, next) => {
+    try {
+      const token = validCookieToken(req);
+      const claims = token ? verifySessionToken(token) : null;
+      const user = claims ? await findUserById(claims.userId) : null;
+      if (!token || !user) {
+        clearSessionCookies(res);
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      res.json({ user: sanitizedUser(user), csrfToken: issueCsrf(req, res, token) });
+    } catch (error) { next(error); }
+  });
+
+  // Temporary localStorage/Bearer migration. A presented cookie always takes precedence.
+  router.post("/session", async (req, res, next) => {
+    try {
+      if (!requireCsrf(req, res, validCookieToken(req))) return;
+      const cookie = readCookie(req, SESSION_COOKIE);
+      const token = cookie !== undefined ? cookie : bearerToken(req);
+      const claims = token ? verifySessionToken(token) : null;
+      const user = claims ? await findUserById(claims.userId) : null;
+      if (!token || !user) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      setSessionCookie(res, token);
+      res.json({ user: sanitizedUser(user), csrfToken: issueCsrf(req, res, token, true) });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/logout", (req, res, next) => {
+    try {
+      if (!requireCsrf(req, res, validCookieToken(req))) return;
+      clearSessionCookies(res);
+      res.status(204).send();
+    } catch (error) { next(error); }
+  });
+
+  router.post("/register", protectLoginOrRegister, async (req, res, next) => {
     const parsedInput = registrationSchema.safeParse(req.body);
     if (!parsedInput.success) {
       res.status(400).json({
@@ -228,7 +302,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
-  router.post("/login", async (req, res, next) => {
+  router.post("/login", protectLoginOrRegister, async (req, res, next) => {
     const parsedInput = loginSchema.safeParse(req.body);
     if (!parsedInput.success) {
       res.status(400).json({
@@ -251,6 +325,11 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const token = signUserToken(user);
+      if (cookieMode(req)) {
+        setSessionCookie(res, token);
+        res.json({ user: sanitizedUser(user), csrfToken: issueCsrf(req, res, token, true) });
+        return;
+      }
       res.json({
         token,
         user: sanitizedUser(user),
@@ -275,11 +354,15 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
-  // Sends the browser back to the frontend. Values ride in the URL fragment (#...), which is
-  // never sent to a server, so the token stays out of access logs.
-  const clientCallback = options.clientUrl ? `${options.clientUrl.replace(/\/+$/, "")}/auth/callback` : null;
-  const redirectToClient = (res: Response, fragment: Record<string, string>) => {
-    res.redirect(`${clientCallback}#${new URLSearchParams(fragment).toString()}`);
+  // A person who presses "Cancel" on Google, or whose login link expired, lands here in the
+  // browser. Send them to the app's /auth/callback page (which explains the problem) instead of
+  // showing raw JSON. API clients and tests that don't ask for HTML still get the JSON errors.
+  const failGoogleLogin = (req: Request, res: Response, status: number, error: string, code: "state" | "failed" | "conflict") => {
+    if (req.accepts(["json", "html"]) === "html") {
+      res.redirect(303, new URL(`/auth/callback#error=${code}`, frontendUrl()).href);
+      return;
+    }
+    res.status(status).json({ error });
   };
 
   router.get("/google/callback", async (req, res, next) => {
@@ -299,45 +382,32 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       !statesMatch(expectedState, receivedState) ||
       typeof codeVerifier !== "string"
     ) {
-      if (clientCallback) return redirectToClient(res, { error: "state" });
-      res.status(400).json({ error: "Invalid OAuth state" });
+      failGoogleLogin(req, res, 400, "Invalid OAuth state", "state");
       return;
     }
 
     if (!code) {
-      // Also where Google sends users who pressed "Cancel" (?error=access_denied, no code).
-      if (clientCallback) return redirectToClient(res, { error: "failed" });
-      res.status(400).json({ error: "Google authorization code is required" });
+      failGoogleLogin(req, res, 400, "Google authorization code is required", "failed");
       return;
     }
 
     try {
+      const destination = frontendUrl().href;
       const identity = await googleOAuth.exchangeCode(code, codeVerifier);
       const user = await resolveGoogleUser(identity);
       const token = signUserToken(user);
 
-      if (clientCallback) {
-        const encodedUser = Buffer.from(JSON.stringify(sanitizedUser(user)), "utf8").toString("base64url");
-        return redirectToClient(res, { token, user: encodedUser });
-      }
-      res.json({ token, user: sanitizedUser(user) });
+      setSessionCookie(res, token);
+      issueCsrf(req, res, token, true);
+      res.redirect(303, destination);
     } catch (error) {
       if (error instanceof GoogleAuthenticationError) {
-        if (clientCallback) return redirectToClient(res, { error: "failed" });
-        res.status(401).json({ error: "Google authentication failed" });
+        failGoogleLogin(req, res, 401, "Google authentication failed", "failed");
         return;
       }
       if (error instanceof GoogleAccountConflictError) {
-        if (clientCallback) return redirectToClient(res, { error: "conflict" });
-        res
-          .status(409)
-          .json({ error: "An account with this email already exists" });
+        failGoogleLogin(req, res, 409, "An account with this email already exists", "conflict");
         return;
-      }
-      if (clientCallback) {
-        // e.g. the database is down: log it here, and give the user the app's error page, not raw JSON.
-        console.error("[auth] Google callback failed:", error);
-        return redirectToClient(res, { error: "failed" });
       }
       next(error);
     }

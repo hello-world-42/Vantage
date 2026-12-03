@@ -6,6 +6,10 @@ const SOURCES: Array<[name: string, href: string]> = [
   ['NASA', 'https://www.nasa.gov/'],
   ['Launch Library 2', 'https://thespacedevs.com/llapi'],
   ['N2YO', 'https://www.n2yo.com/'],
+  ['Smithsonian GVP', 'https://volcano.si.edu/'],
+  // CC BY 4.0: the light-pollution and population grids require this credit.
+  ['EOG VIIRS Nighttime Lights', 'https://eogdata.mines.edu/products/vnl/'],
+  ['CIESIN / NASA SEDAC', 'https://doi.org/10.7927/H49C6VHW'],
   ['Mapbox', 'https://www.mapbox.com/about/maps/'],
 ];
 

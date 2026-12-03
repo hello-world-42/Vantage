@@ -43,8 +43,8 @@ export interface RandomLocation {
   name?: string;
 }
 
-/** Body of a successful POST /api/auth/login (and of the Google redirect once the backend sends it). */
+/** Body of a successful cookie-mode login and of GET /api/auth/session. The token itself stays in an HttpOnly cookie. */
 export interface AuthResponse {
-  token: string;
   user: AuthUser;
+  csrfToken: string;
 }

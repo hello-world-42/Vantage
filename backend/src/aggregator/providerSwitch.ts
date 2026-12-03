@@ -12,11 +12,11 @@ export const MODULE_PROVIDERS: Record<ModuleId, readonly string[]> = {
   weather: ["Open-Meteo"],
   airQuality: ["Open-Meteo"],
   ocean: ["Open-Meteo"],
-  hazards: ["NWS", "USGS"],
+  hazards: ["NWS", "USGS", "NASA FIRMS", "Smithsonian GVP"],
   space: ["Launch Library 2", "N2YO", "NOAA SWPC"],
-  // Computed locally or read from files: nothing to switch off.
+  skyConditions: ["VIIRS", "SEDAC"],
+  // Computed locally: nothing to switch off.
   astronomy: [],
-  skyConditions: [],
 };
 
 export interface ProviderSwitchOptions {

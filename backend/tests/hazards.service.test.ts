@@ -28,6 +28,9 @@ function providers(options: { nws?: unknown[]; usgsStatus?: number } = {}) {
     if (url.host === "api.weather.gov") {
       return new Response(JSON.stringify({ type: "FeatureCollection", features: (options.nws ?? []).map((p) => ({ type: "Feature", properties: p })) }));
     }
+    if (url.host === "volcano.si.edu") {
+      return new Response(`<?xml version="1.0"?><rss xmlns:georss="http://www.georss.org/georss"><channel><pubDate>Thu, 19 Nov 2026 03:26:11 -0500</pubDate></channel></rss>`);
+    }
     if (url.host === "earthquake.usgs.gov") {
       const status = options.usgsStatus ?? 200;
       return new Response(status === 200 ? JSON.stringify(earthquakeCollection()) : "down", { status });
@@ -48,12 +51,13 @@ test("in the US: NWS alerts and USGS earthquakes, each in its own row", async ()
   const { fn, hosts } = providers({ nws: [alert] });
   const outcome = await createHazardsModule({ nwsUserAgent: "Vantage test (t@example.com)", fetch: fn }).fetch(context("US"));
   assert.equal(outcome.status, "ok");
-  assert.equal(outcome.status === "ok" && outcome.source, "NWS, USGS");
+  assert.equal(outcome.status === "ok" && outcome.source, "NWS, USGS, Smithsonian GVP");
   const data = dataOf(outcome);
   assert.deepEqual(data.alerts, { status: "ok", source: "NWS", data: [alert] });
   assert.equal(data.earthquakes?.status, "ok");
   assert.equal(data.earthquakes?.status === "ok" && data.earthquakes.data.earthquakes[0].id, "test-quake");
-  assert.deepEqual(hosts.sort(), ["api.weather.gov", "earthquake.usgs.gov"]);
+  assert.deepEqual(hosts.sort(), ["api.weather.gov", "earthquake.usgs.gov", "volcano.si.edu"]);
+  assert.equal(data.fires?.status, "not_applicable", "no FIRMS map key configured in this test");
 });
 
 test("outside the US: earthquakes still show, alerts say why they don't apply", async () => {
@@ -64,7 +68,7 @@ test("outside the US: earthquakes still show, alerts say why they don't apply", 
   assert.equal(data.alerts?.status, "not_applicable");
   assert.match(data.alerts?.status === "not_applicable" ? data.alerts.reason : "", /US-only/);
   assert.equal(data.earthquakes?.status, "ok");
-  assert.deepEqual(hosts, ["earthquake.usgs.gov"], "no NWS request outside the US");
+  assert.ok(!hosts.includes("api.weather.gov"), "no NWS request outside the US");
 });
 
 test("unknown country: alerts not applicable, earthquakes unaffected", async () => {

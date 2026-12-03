@@ -5,9 +5,12 @@
 // (shared/src/modules/hazards.ts). Sources so far:
 //   alerts      → nwsAlerts.client.ts  (NWS, US only)
 //   earthquakes → usgsQuakes.client.ts (USGS, worldwide) via fetchEarthquakes() below
-// Planned:
-//   fires       → nasaFirms.client.ts  (Mohammed)
-//   volcanoes   → gvpVolcano.client.ts (Aamir; a global list, see cache/globalList.ts)
+//   fires       → nasaFirms.client.ts  (NASA FIRMS, worldwide; needs NASA_FIRMS_MAP_KEY)
+//   volcanoes   → gvpVolcano.client.ts (Smithsonian / USGS weekly report, worldwide)
+// The fire and volcano clients are Mohammed's, from feature/vantage-final-testing.
+import type { VolcanoData, WildfireData } from "@vantage/shared/modules/hazardActivity";
+import { fetchWildfires } from "./nasaFirms.client.js";
+import { createVolcanoClient } from "./gvpVolcano.client.js";
 import type { HazardAlert } from "@vantage/shared/modules/hazards";
 import { TTL_SECONDS } from "../../cache/ttlPolicy.js";
 import type { ModuleDefinition } from "../../aggregator/moduleRegistry.js";
@@ -54,7 +57,10 @@ export async function fetchEarthquakes(
 
 export interface HazardsConfig {
   nwsUserAgent?: string;
-  /** Injected in tests (NWS and USGS). */
+  /** NASA FIRMS map key; without it the fires row says it isn't configured. */
+  firmsMapKey?: string;
+  firmsSource?: string;
+  /** Injected in tests (every provider). */
   fetch?: typeof fetch;
   logError?: (message: string, error: unknown) => void;
   /** Admin switch from the data_sources table; a provider that is off is left out of the card. */
@@ -100,10 +106,36 @@ export function earthquakesSource(transport?: typeof fetch): SubSource<Earthquak
   };
 }
 
+/** NASA FIRMS satellite fire detections within 50 km (Hussain's client, from feature/vantage-final-testing). */
+export function firesSource(mapKey: string | undefined, firmsSource: string | undefined, transport?: typeof fetch): SubSource<WildfireData> {
+  return {
+    key: "fires",
+    source: "NASA FIRMS",
+    label: "satellite fire detections",
+    fetch: ({ cell, signal }) => fetchWildfires(cell.lat, cell.lng, { mapKey, source: firmsSource, signal, fetch: transport }),
+  };
+}
+
+/** Smithsonian / USGS weekly volcano reports within 300 km (Hussain's client). One shared copy of the weekly feed. */
+export function volcanoesSource(transport?: typeof fetch): SubSource<VolcanoData> {
+  const fetchVolcanoes = createVolcanoClient();
+  return {
+    key: "volcanoes",
+    source: "Smithsonian GVP",
+    label: "volcano reports",
+    async fetch({ cell, signal }) {
+      const result = await fetchVolcanoes(cell.lat, cell.lng, { signal, fetch: transport });
+      return { status: "ok", source: "Smithsonian GVP", data: result.data };
+    },
+  };
+}
+
 export function createHazardsModule(config: HazardsConfig): ModuleDefinition {
   const sources: SubSource[] = [
     nwsAlertsSource(config.nwsUserAgent, config.fetch),
     earthquakesSource(config.fetch),
+    firesSource(config.firmsMapKey, config.firmsSource, config.fetch),
+    volcanoesSource(config.fetch),
   ];
 
   return {

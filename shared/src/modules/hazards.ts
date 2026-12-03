@@ -2,6 +2,7 @@
 // Times are ISO 8601 strings in UTC. Distances are kilometres.
 import type { SourceResult } from "./sources";
 import type { EarthquakeData } from "./earthquakes";
+import type { VolcanoData, WildfireData } from "./hazardActivity";
 
 /* ───────────────────────── Hazards ───────────────────────── */
 
@@ -25,12 +26,15 @@ export interface HazardAlert {
 
 /**
  * One key per hazard source. A key is missing when that source isn't built yet.
- * Owners add their key here when their client lands:
- *   fires (NASA FIRMS, Mohammed), volcanoes (GVP, Aamir).
+ * Add a key here when a new hazard source is added to hazards.service.ts.
  */
 export interface HazardsData {
   /** NWS severe-weather alerts. not_applicable outside the US. */
   alerts?: SourceResult<HazardAlert[]>;
   /** USGS earthquakes within 500 km in the last 7 days (worldwide). */
   earthquakes?: SourceResult<EarthquakeData>;
+  /** NASA FIRMS satellite fire detections within 50 km, today and yesterday (UTC). */
+  fires?: SourceResult<WildfireData>;
+  /** Smithsonian / USGS weekly volcano reports within 300 km. */
+  volcanoes?: SourceResult<VolcanoData>;
 }

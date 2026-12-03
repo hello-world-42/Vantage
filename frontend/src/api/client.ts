@@ -16,11 +16,11 @@ export class ApiError extends Error {
 
 interface RequestOptions {
   signal?: AbortSignal;
-  /** JWT for protected routes, sent as `Authorization: Bearer`. */
-  token?: string | null;
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** Sent as JSON. */
   body?: unknown;
+  /** Only for the one-time move of an old stored token into a cookie (POST /api/auth/session). */
+  legacyToken?: string;
 }
 
 function readDetails(value: unknown): Record<string, string[]> | undefined {
@@ -32,12 +32,28 @@ function readDetails(value: unknown): Record<string, string[]> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-async function request<T>(path: string, { signal, token, method, body }: RequestOptions = {}): Promise<T> {
+/**
+ * Sessions are HttpOnly cookies (SPEC 3.7): the browser sends them by itself. Every change
+ * (POST/PUT/DELETE) also needs a fresh CSRF token from GET /api/auth/csrf, which proves the
+ * request came from our own page. `X-Auth-Mode: cookie` tells login to set the cookie.
+ */
+async function request<T>(path: string, { signal, method, body, legacyToken }: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (method && method !== 'GET') {
+    const { csrfToken } = await request<{ csrfToken: string }>('/api/auth/csrf', { signal });
+    headers['X-CSRF-Token'] = csrfToken;
+    headers['X-Auth-Mode'] = 'cookie';
+  }
+  if (legacyToken) headers.Authorization = `Bearer ${legacyToken}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(path, {
+    method,
+    headers,
+    signal,
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!res.ok) {
     // Backend errors look like { error: "message", details?: { field: [..] } }.
     let message = `Request failed (${res.status})`;
@@ -69,8 +85,8 @@ export function getRandomLocation(signal?: AbortSignal): Promise<RandomLocation>
   return request<RandomLocation>('/api/random', { signal });
 }
 
-export async function getFavorites(token: string, signal?: AbortSignal): Promise<Favorite[]> {
-  const data = await request<{ favorites: Favorite[] }>('/api/favorites', { token, signal });
+export async function getFavorites(signal?: AbortSignal): Promise<Favorite[]> {
+  const data = await request<{ favorites: Favorite[] }>('/api/favorites', { signal });
   return data.favorites;
 }
 
@@ -83,16 +99,16 @@ export interface NewFavorite {
 }
 
 /** POST /api/favorites -> { favorite } (201). */
-export async function createFavorite(token: string, favorite: NewFavorite): Promise<Favorite> {
-  const data = await request<{ favorite: Favorite }>('/api/favorites', { token, method: 'POST', body: favorite });
+export async function createFavorite(favorite: NewFavorite): Promise<Favorite> {
+  const data = await request<{ favorite: Favorite }>('/api/favorites', { method: 'POST', body: favorite });
   return data.favorite;
 }
 
-export function deleteFavorite(token: string, id: number): Promise<void> {
-  return request<void>(`/api/favorites/${id}`, { token, method: 'DELETE' });
+export function deleteFavorite(id: number): Promise<void> {
+  return request<void>(`/api/favorites/${id}`, { method: 'DELETE' });
 }
 
-/** POST /api/auth/login -> { token, user }. 401 = wrong email or password. */
+/** Cookie-mode login: sets the session cookie and returns { user, csrfToken }. 401 = wrong email or password. */
 export function login(email: string, password: string, signal?: AbortSignal): Promise<AuthResponse> {
   return request<AuthResponse>('/api/auth/login', { method: 'POST', body: { email, password }, signal });
 }
@@ -106,8 +122,8 @@ export function register(username: string, email: string, password: string, sign
 }
 
 /** GET /api/profile -> the signed-in user's account. */
-export async function getProfile(token: string, signal?: AbortSignal): Promise<Profile> {
-  const data = await request<{ user: Profile }>('/api/profile', { token, signal });
+export async function getProfile(signal?: AbortSignal): Promise<Profile> {
+  const data = await request<{ user: Profile }>('/api/profile', { signal });
   return data.user;
 }
 
@@ -120,7 +136,22 @@ export interface ProfileChanges {
 }
 
 /** PUT /api/profile. 400 = invalid field (see `details`), 403 = wrong current password, 409 = email taken. */
-export async function updateProfile(token: string, changes: ProfileChanges): Promise<Profile> {
-  const data = await request<{ user: Profile }>('/api/profile', { token, method: 'PUT', body: changes });
+export async function updateProfile(changes: ProfileChanges): Promise<Profile> {
+  const data = await request<{ user: Profile }>('/api/profile', { method: 'PUT', body: changes });
   return data.user;
+}
+
+/** GET /api/auth/session -> who is signed in, from the session cookie. 401 = guest. */
+export function getSession(signal?: AbortSignal): Promise<AuthResponse> {
+  return request<AuthResponse>('/api/auth/session', { signal });
+}
+
+/** One-time move of a token stored by an older build into a session cookie. */
+export function exchangeLegacySession(legacyToken: string, signal?: AbortSignal): Promise<AuthResponse> {
+  return request<AuthResponse>('/api/auth/session', { method: 'POST', legacyToken, signal });
+}
+
+/** POST /api/auth/logout -> 204; the server clears the session cookie. */
+export function logout(): Promise<void> {
+  return request<void>('/api/auth/logout', { method: 'POST' });
 }

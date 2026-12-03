@@ -70,6 +70,8 @@ export function createApp(options: AppOptions = {}) {
       modules: createModuleRegistry({
         nwsUserAgent: env.NWS_USER_AGENT,
         n2yoApiKey: env.N2YO_API_KEY,
+        firmsMapKey: env.NASA_FIRMS_MAP_KEY,
+        firmsSource: env.FIRMS_SOURCE,
         staticDataDir: env.STATIC_DATA_DIR,
         listCache,
         cellCache: cache,
@@ -90,8 +92,8 @@ export function createApp(options: AppOptions = {}) {
     });
 
   app.use("/api", createLocationRouter(aggregateLocation));
-  // clientUrl makes the Google callback redirect back to the frontend instead of answering with JSON.
-  app.use("/api/auth", createAuthRouter({ clientUrl: env.CLIENT_URL }));
+  // Aamir's cookie sessions (SPEC 3.7). The Google callback sets the session cookie and redirects to CLIENT_URL.
+  app.use("/api/auth", createAuthRouter());
   app.use("/api/favorites", favoritesRouter);
   app.use("/api/profile", createProfileRouter());
   app.use("/api/admin", createAdminRouter({ onDataSourcesChanged: () => providerSwitch?.invalidate() }));

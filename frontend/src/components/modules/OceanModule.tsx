@@ -8,7 +8,12 @@ const seconds = (value: number | null) => (value === null ? undefined : `every $
 export default function OceanModule({ data }: { data: OceanData }) {
   return (
     <>
-      <Headline value={data.waveHeight === null ? '—' : `${formatNumber(data.waveHeight, 1)} m waves`} label={data.waveDirection === null ? undefined : `from ${compass(data.waveDirection)}`} />
+      {data.waveHeight !== null ? (
+        <Headline value={`${formatNumber(data.waveHeight, 1)} m waves`} label={data.waveDirection === null ? undefined : `from ${compass(data.waveDirection)}`} />
+      ) : (
+        // Near some coasts the wave model has no value but sea temperature does.
+        <Headline value={formatTemperature(data.seaSurfaceTemperature)} label="Sea surface temperature (no wave data here)" />
+      )}
       <StatGrid>
         <Stat label="Sea temperature" value={formatTemperature(data.seaSurfaceTemperature)} />
         <Stat label="Wave period" value={data.wavePeriod === null ? '—' : `${formatNumber(data.wavePeriod)} s`} />

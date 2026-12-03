@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LocationContext } from "../src/aggregator/moduleRegistry.js";
@@ -42,23 +43,44 @@ test("a grid with the wrong number of values is rejected", () => {
   assert.throws(() => gridFromValues(new Float32Array(10), meta()), /expected 18 x 36/);
 });
 
-test("loadGrid reads the .bin/.json pair written by the preprocessing script, and is null when missing", () => {
+test("loadGrid reads the .json.gz files from build_grids.py (north row first, null = no data), and is null when missing", () => {
   const dir = mkdtempSync(join(tmpdir(), "vantage-grid-"));
   try {
-    const values = sampleValues();
-    const bytes = Buffer.alloc(values.length * 4);
-    values.forEach((v, i) => bytes.writeFloatLE(v, i * 4));
-    writeFileSync(join(dir, "light_pollution.bin"), bytes);
-    writeFileSync(join(dir, "light_pollution.json"), JSON.stringify(meta()));
+    // File layout: row 0 is the NORTHERNMOST band. Put 42 in Atlanta's 10° cell, leave the rest null.
+    const values: Array<number | null> = new Array(ROWS * COLS).fill(null);
+    const northRow = ROWS - 1 - Math.floor((33.8 + 90) / SIZE);
+    values[northRow * COLS + Math.floor((-84.4 + 180) / SIZE)] = 42;
+    const file = { version: 1, kind: "lightPollution", width: COLS, height: ROWS, west: -180, north: 90, resolutionDegrees: SIZE, year: 2023, values };
+    writeFileSync(join(dir, "lightPollution.json.gz"), gzipSync(JSON.stringify(file)));
 
-    const grid = loadGrid(dir, "light_pollution");
+    const grid = loadGrid(dir, "lightPollution");
     assert.ok(grid);
     assert.equal(grid.valueAt(33.8, -84.4), 42);
-    assert.equal(grid.year, 2024);
-    assert.equal(loadGrid(dir, "population_density"), null);
+    assert.equal(grid.valueAt(-33.8, -84.4), null, "flipped the right way: the southern mirror cell is empty");
+    assert.equal(grid.year, 2023);
+    assert.equal(loadGrid(dir, "population"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the bundled real grids load and give sensible values", () => {
+  const light = loadGrid(DEFAULT_STATIC_DIR, "lightPollution");
+  const people = loadGrid(DEFAULT_STATIC_DIR, "population");
+  assert.ok(light && people, "data/static/*.json.gz are present");
+  assert.ok(light.valueAt(40.71, -74.0)! > 20, "New York is bright");
+  assert.equal(light.valueAt(23, 10), 0, "the Sahara is dark");
+  assert.ok(people.valueAt(35.68, 139.69)! > 5000, "Tokyo is dense");
+  assert.equal(people.valueAt(0, -150), null, "no population data over the open Pacific");
+});
+
+test("sky conditions: an admin can switch light pollution (VIIRS) and population (SEDAC) off separately", async () => {
+  const grid = gridFromValues(sampleValues(), meta());
+  const off = new Set(["SEDAC"]);
+  const module = createSkyConditionsModule({ grids: { lightPollution: grid, population: grid }, isSourceEnabled: (name) => !off.has(name) });
+  const outcome = await module!.fetch(at(33.8, -84.4));
+  assert.equal(outcome.status, "ok");
+  assert.deepEqual(Object.keys(outcome.status === "ok" ? outcome.data : {}), ["lightPollution"]);
 });
 
 test("light pollution levels go from very dark to city center", () => {
