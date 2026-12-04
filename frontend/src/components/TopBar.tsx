@@ -90,7 +90,7 @@ function AccountMenu() {
 
 /** Top bar from the Figma screens: wordmark on the left; Log in / Register or the avatar on the right. */
 export default function TopBar() {
-  const { user, initializing } = useAuth();
+  const { user, initializing, error } = useAuth();
   const { openAuth } = useAuthModal();
 
   return (
@@ -98,6 +98,7 @@ export default function TopBar() {
       {/* Hairline glow along the bottom edge: brightest in the middle, fading out at the sides. */}
       <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-vt-blue/60 to-transparent" />
       <Logo />
+      {error && <p role="alert" className="absolute inset-x-4 top-full m-0 rounded-lg bg-red-950 px-3 py-2 text-xs text-red-200">{error}</p>}
       {initializing ? (
         // Checking the session cookie: show nothing rather than flash "Log in" at a signed-in user.
         <span aria-hidden="true" className="size-9" />

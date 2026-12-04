@@ -72,3 +72,21 @@ test("success is unchanged: session cookie set and redirect to CLIENT_URL", asyn
   assert.equal(response.headers.location, "http://localhost:5173/");
   assert.match(String(response.headers["set-cookie"]), /vantage_session=[^;]+; .*HttpOnly/);
 });
+
+test("browser: unexpected database failure redirects safely and logs the internal cause", async () => {
+  const original = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    const response = await callback(app(ok, async () => {
+      throw new Error("connect ECONNREFUSED db.internal:5432");
+    }), { code: "c", state: "fixed-oauth-state" }, BROWSER);
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.location, "http://localhost:5173/auth/callback#error=failed");
+    assert.doesNotMatch(response.text + response.headers.location, /ECONNREFUSED|db\.internal|token=/);
+    assert.ok(!/vantage_session=[^;]/.test(String(response.headers["set-cookie"] ?? "")));
+    assert.equal(logged.length, 1, "retain server-side error diagnostics");
+  } finally {
+    console.error = original;
+  }
+});

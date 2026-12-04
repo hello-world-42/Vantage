@@ -2,7 +2,7 @@
 
 > **What this file is for.** This is the single source of truth for the Vantage project. Every teammate, and every coding agent working for a teammate, reads this file **before** making changes and updates it **after**. It says what we're building, how the code is organized, what's done, what's in progress, and **who owns which files right now**, so two people never edit the same file at the same time.
 
-Last updated: 2026-12-01 by Lance Santiago (LanceSan04), on `feature/lance-testing` (merged with `dev`)
+Last updated: 2026-12-03 by Aamir Mohammad (amohammad12), agent-assisted, on `feature/dec3-qa-fixes`
 
 ---
 
@@ -339,6 +339,7 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 
 ## 5. In Progress (claimed files: don't touch unless you're the owner)
 
+
 > Format: **Owner** · branch · started · goal · exact files. Remove your entry when done and move it to Section 6.
 > Entries marked *(from sprint plan, confirm)* were assigned in the sprint plan but the owner hasn't confirmed the claim yet. Owners: confirm or edit your entry.
 
@@ -380,6 +381,14 @@ Auth and favorites need `DATABASE_URL` and `JWT_SECRET`. Google login also needs
 ---
 
 ## 6. Completed
+
+### Aamir: December 3 targeted QA repairs (agent-assisted; full QA deferred)
+- **Branch:** `feature/dec3-qa-fixes`. User-authorized targeted work in frontend-owned files; existing owners/contributions retained.
+- **Changes:** style-ready/settled Mapbox marker lifecycle and resize padding; avoid re-flying on label changes; favicon; lazy globe route; recovered DOM/CSRF/request-race tests; canceled-login, favorites-identity, request-deadline and legacy-session recovery guards. Restored safe browser OAuth error handoff, bcrypt suffix rejection and strict coordinate coercion.
+- **Files:** `frontend/src/components/Globe/{Globe.tsx,camera.ts,camera.test.ts}`, `frontend/src/App.tsx`, `frontend/index.html`, `frontend/public/favicon.ico`, `frontend/scripts/run-tests.mjs`, `frontend/package.json`, `frontend/src/api/client.test.ts`, `frontend/src/components/TopBar.tsx`, `frontend/src/components/auth/{AuthModal.tsx,AuthModal.test.tsx}`, `frontend/src/components/favorites/{useFavorites.ts,useFavorites.test.tsx}`, `frontend/src/context/{AuthContext.tsx,AuthContext.test.tsx}`, `frontend/src/hooks/{useLocationData.ts,useLocationData.test.tsx}`, `frontend/src/testUtils.ts`, `backend/src/routes/{auth.ts,auth.login.test.ts,auth.session.test.ts}`, `backend/tests/{googleCallbackErrors.test.ts,location.route.test.ts}`, `shared/src/schemas.ts`, `package.json`, `package-lock.json`, `docs/qa/2026-12-03-repairs.md`, `docs/qa/recovered-test-sources-e69263d.patch`.
+- **Verification:** 31 selected backend tests and 27 frontend tests pass; workspace typecheck and build pass. Favicon returns 200. Initial JS roughly 495 kB; deferred Mapbox chunk still warns. Full QA not run.
+- **Unresolved:** all historical test coverage is not restored. The integration merge replaced older interfaces and dropped test suites; the recovery report lists incompatible suites and preserves their exact original source in a clearly non-executed patch. No assertions weakened or existing tests removed. Live Mapbox/device checks remain for final QA.
+
 
 ### Lance: `feature/lance-testing` brought up to date with `dev`, 2026-12-01 (not in `dev` yet)
 
@@ -607,6 +616,8 @@ Claim an item by moving it to Section 5 with your files.
 ---
 
 ## 9. Change Log
+
+- 2026-12-03 · Aamir Mohammad (amohammad12) · agent-assisted · Targeted QA repairs on `feature/dec3-qa-fixes`: stabilized Mapbox camera/markers, added favicon, deferred globe bundle, recovered 24 frontend and 4 backend scenarios plus 3 camera checks, repaired confirmed async/auth/coordinate regressions. Test dependencies restored with user approval. 58 focused automated checks pass; full QA deferred. Historical recovery gaps and retained bundle warning documented in `docs/qa/2026-12-03-repairs.md`.
 
 > Add one line per change: `YYYY-MM-DD · Name (GitHub) · agent-assisted? · what changed`
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, deleteFavorite, getFavorites } from '../../api/client';
 import type { Favorite } from '../../types';
 
@@ -16,6 +16,18 @@ export function useFavorites(userId: number | null, onUnauthorized: () => void) 
   const [removing, setRemoving] = useState<ReadonlySet<number>>(new Set());
   const [removeError, setRemoveError] = useState<string | null>(null);
 
+  const pending = useRef(new Set<number>());
+  const identity = useRef({ userId, generation: 0 });
+  if (identity.current.userId !== userId) {
+    identity.current = { userId, generation: identity.current.generation + 1 };
+    pending.current.clear();
+  }
+
+  useEffect(() => {
+    setRemoving(new Set());
+    setRemoveError(null);
+  }, [userId]);
+
   useEffect(() => {
     if (userId === null) {
       setFavorites([]);
@@ -26,6 +38,7 @@ export function useFavorites(userId: number | null, onUnauthorized: () => void) 
     setStatus('loading');
     getFavorites(controller.signal)
       .then((list) => {
+        if (controller.signal.aborted) return;
         setFavorites(list);
         setStatus('ready');
       })
@@ -39,17 +52,23 @@ export function useFavorites(userId: number | null, onUnauthorized: () => void) 
 
   const remove = useCallback(
     async (id: number) => {
-      if (userId === null) return;
+      if (userId === null || pending.current.has(id)) return;
+      const generation = identity.current.generation;
+      pending.current.add(id);
       setRemoveError(null);
       setRemoving((prev) => new Set(prev).add(id));
       try {
         await deleteFavorite(id);
+        if (identity.current.generation !== generation) return;
         setFavorites((prev) => prev.filter((f) => f.id !== id));
       } catch (err) {
+        if (identity.current.generation !== generation) return;
         if (err instanceof ApiError && err.status === 401) onUnauthorized();
         else if (err instanceof ApiError && err.status === 404) setFavorites((prev) => prev.filter((f) => f.id !== id)); // already gone
         else setRemoveError("Couldn't remove that location. Try again.");
       } finally {
+        if (identity.current.generation !== generation) return;
+        pending.current.delete(id);
         setRemoving((prev) => {
           const next = new Set(prev);
           next.delete(id);
