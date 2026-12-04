@@ -2,9 +2,10 @@
 import { z } from "zod";
 
 /** Query for GET /api/location. Query-string values arrive as strings, so numbers are coerced. */
+const coordinate = z.union([z.number(), z.string().trim().min(1)]).pipe(z.coerce.number());
 export const locationQuerySchema = z.object({
-  lat: z.coerce.number().min(-90).max(90),
-  lng: z.coerce.number().min(-180).max(180),
+  lat: coordinate.pipe(z.number().min(-90).max(90)),
+  lng: coordinate.pipe(z.number().min(-180).max(180)),
   /** Optional ISO country code when the caller already knows it (e.g. from a search result). */
   country: z
     .string()

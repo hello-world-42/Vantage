@@ -315,7 +315,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     try {
       const { email, password } = parsedInput.data;
       const user = await findUserByEmail(email);
-      const passwordMatches = user?.password_hash
+      // bcrypt truncates at 72 bytes: an added suffix must never authenticate.
+      const passwordMatches = user?.password_hash && Buffer.byteLength(password, "utf8") <= 72
         ? await bcrypt.compare(password, user.password_hash)
         : false;
 
@@ -407,6 +408,11 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
       if (error instanceof GoogleAccountConflictError) {
         failGoogleLogin(req, res, 409, "An account with this email already exists", "conflict");
+        return;
+      }
+      if (req.accepts(["json", "html"]) === "html") {
+        console.error("Google callback failed", error);
+        failGoogleLogin(req, res, 500, "Google authentication failed", "failed");
         return;
       }
       next(error);

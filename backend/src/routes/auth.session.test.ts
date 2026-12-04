@@ -193,3 +193,11 @@ test("production cookie login issues Secure session and CSRF cookies", async () 
     process.env.CLIENT_URL = origin;
   }
 });
+
+test("loopback aliases do not bypass the configured browser origin", async () => {
+  const agent = request.agent(app());
+  const signedIn = await login(agent);
+  await agent.post("/api/auth/logout").set("Origin", "http://127.0.0.1:5173")
+    .set("X-CSRF-Token", signedIn.body.csrfToken).expect(403);
+  await agent.get("/api/auth/session").expect(200);
+});

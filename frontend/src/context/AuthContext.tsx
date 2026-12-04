@@ -11,6 +11,8 @@ export interface AuthContextValue {
   user: AuthUser | null;
   /** True until the first session check finishes; don't treat the visitor as a guest yet. */
   initializing: boolean;
+  /** A retryable failure to restore the server session. */
+  error?: string | null;
   /** Set after a successful login (the backend has already set the cookie). */
   login: (user: AuthUser) => void;
   /** Asks the server to clear the session cookie. Rejects if the server can't be reached. */
@@ -56,12 +58,13 @@ const isUnauthorized = (error: unknown) => error instanceof ApiError && error.st
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
   // Bumped by every login/logout, so a slow startup check can't overwrite a newer state.
   const revision = useRef(0);
 
   // On startup: restore the cookie session; if there is none but an old stored token exists,
-  // swap it for a cookie once (POST /api/auth/session), then forget the stored token either way.
+  // swap it for a cookie once (POST /api/auth/session), then forget it only once verified or rejected (keep it on transient failure).
   useEffect(() => {
     const controller = new AbortController();
     const started = revision.current;
@@ -71,24 +74,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         try {
           const session = await getSession(controller.signal);
-          if (current()) setUser(session.user);
-          clearLegacy();
+          if (current()) { setUser(session.user); clearLegacy(); }
           return;
         } catch (error) {
           if (!isUnauthorized(error)) throw error;
         }
         const token = legacyToken(readLegacy());
-        clearLegacy();
-        if (!token || !current()) return;
+        if (!current()) return;
+        if (!token) { clearLegacy(); return; }
         try {
           await exchangeLegacySession(token, controller.signal);
           const session = await getSession(controller.signal);
-          if (current()) setUser(session.user);
+          if (current()) { setUser(session.user); clearLegacy(); }
         } catch (error) {
           if (!isUnauthorized(error)) throw error;
+          if (current()) clearLegacy();
         }
       } catch {
-        // Server unreachable: start as a guest. Logging in again works once it's back.
+        if (current()) setError('Couldn’t restore your session. Check your connection and try again.');
       } finally {
         if (current()) setInitializing(false);
       }
@@ -99,12 +102,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback((next: AuthUser) => {
     revision.current += 1;
     clearLegacy();
+    setError(null);
     setUser(next);
     setInitializing(false);
   }, []);
 
   const invalidateSession = useCallback(() => {
     revision.current += 1;
+    setError(null);
     setUser(null);
     setInitializing(false);
   }, []);
@@ -118,8 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updateUser = useCallback((next: AuthUser) => setUser((current) => (current ? next : current)), []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, initializing, login, logout, invalidateSession, updateUser }),
-    [user, initializing, login, logout, invalidateSession, updateUser],
+    () => ({ user, initializing, error, login, logout, invalidateSession, updateUser }),
+    [user, initializing, error, login, logout, invalidateSession, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

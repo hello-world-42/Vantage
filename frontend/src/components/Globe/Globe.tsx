@@ -2,12 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import type { MapSelection } from '../../types';
+import { cameraPadding, sameCameraSelection } from './camera';
 import {
-  DESKTOP_MIN_WIDTH,
-  PANEL_MARGIN,
   PANEL_TRANSITION_MS,
-  PANEL_WIDTH,
-  SHEET_HEIGHT_RATIO,
 } from '../LocationPanel/layout';
 
 interface GlobeProps {
@@ -23,7 +20,6 @@ const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 const MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12';
 // .env.example ships with a placeholder; treat it the same as "not set".
 const TOKEN_MISSING = !MAPBOX_TOKEN || MAPBOX_TOKEN.includes('your_public_token');
-const NO_PADDING: mapboxgl.PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3); // matches the panel's CSS easing
 // Each half of the zoom pill. `active:` dims the half while it's pressed.
 const zoomButtonClass =
@@ -36,18 +32,17 @@ const zoomButtonClass =
  * up (mobile) smoothly without resizing the canvas.
  */
 function getPadding(panelOpen: boolean, container: HTMLElement): mapboxgl.PaddingOptions {
-  if (!panelOpen) return NO_PADDING;
-  const isDesktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`).matches;
-  return isDesktop
-    ? { ...NO_PADDING, right: PANEL_WIDTH + PANEL_MARGIN } // the card floats PANEL_MARGIN in from the edge
-    : { ...NO_PADDING, bottom: Math.round(container.clientHeight * SHEET_HEIGHT_RATIO) };
+  return cameraPadding(panelOpen, container.clientWidth, container.clientHeight);
 }
 
 export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markerRef = useRef<mapboxgl.Marker | null>(null);
+  const prevPanelOpenRef = useRef(panelOpen);
   const prevSelectedRef = useRef<MapSelection | null>(null);
+  const [styleReady, setStyleReady] = useState(false);
+  const selectedRef = useRef(selected);
   const [mapError, setMapError] = useState<string | null>(null);
   const [zoomLimits, setZoomLimits] = useState({ canZoomIn: true, canZoomOut: true });
 
@@ -56,6 +51,7 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
   const panelOpenRef = useRef(panelOpen);
   useEffect(() => {
     onSelectRef.current = onSelect;
+    selectedRef.current = selected;
     panelOpenRef.current = panelOpen;
   });
 
@@ -73,6 +69,7 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
         projection: 'globe',
         center: [0, 20],
         zoom: 1.6,
+        trackResize: false,
       });
     } catch (err) {
       // Typically WebGL being unavailable (hardware acceleration off, blocked, etc.)
@@ -99,6 +96,7 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
     });
 
     map.on('style.load', () => {
+      setStyleReady(true);
       // Space backdrop: stars + atmosphere glow around the globe.
       map.setFog({
         color: 'rgb(186, 210, 235)',
@@ -121,8 +119,32 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
       onSelectRef.current({ lat, lng, source: 'click' });
     });
 
-    // Switching between side panel and bottom sheet (rotation, window resize): snap, don't animate.
+    // Marker opacity unprojects its screen position. Before style readiness or
+    // during a globe flight that position can lie outside the visible globe.
+    // Detach during camera motion and attach at the settled, valid projection.
+    const removeMarker = () => {
+      markerRef.current?.remove();
+      markerRef.current = null;
+    };
+    const placeMarker = () => {
+      const point = selectedRef.current;
+      if (!point || !map.isStyleLoaded() || !container.clientWidth || !container.clientHeight) return;
+      removeMarker();
+      const position = map.project([point.lng, point.lat]);
+      if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !map.isPointOnSurface(position)) return;
+      markerRef.current = new mapboxgl.Marker({ color: '#38bdf8' })
+        .setLngLat([point.lng, point.lat]).addTo(map);
+    };
+    map.on('movestart', removeMarker);
+    map.on('moveend', placeMarker);
+
+    // Stop the old flight before updating dimensions and applying the new inset.
     const onResize = () => {
+      removeMarker();
+      map.stop();
+      removeMarker(); // stop can emit moveend
+      map.resize();
+      if (!map.isStyleLoaded() || !container.clientWidth || !container.clientHeight) return;
       map.easeTo({ padding: getPadding(panelOpenRef.current, container), duration: 0 });
     };
     window.addEventListener('resize', onResize);
@@ -131,6 +153,8 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
       window.removeEventListener('resize', onResize);
       markerRef.current?.remove();
       markerRef.current = null;
+      map.off('movestart', removeMarker);
+      map.off('moveend', placeMarker);
       map.remove();
       mapRef.current = null;
     };
@@ -140,10 +164,12 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
   // (which happen in the same render) never cancel each other's animation.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !styleReady || !map.getContainer().clientWidth || !map.getContainer().clientHeight) return;
 
     const padding = getPadding(panelOpen, map.getContainer());
-    const selectionChanged = selected !== prevSelectedRef.current;
+    const selectionChanged = !sameCameraSelection(selected, prevSelectedRef.current);
+    const panelChanged = panelOpen !== prevPanelOpenRef.current;
+    prevPanelOpenRef.current = panelOpen;
     prevSelectedRef.current = selected;
 
     // Selection cleared (dashboard "back"): drop the marker.
@@ -154,22 +180,17 @@ export default function Globe({ selected, panelOpen, onSelect }: GlobeProps) {
 
     if (selected && selectionChanged) {
       const center: [number, number] = [selected.lng, selected.lat];
-      if (markerRef.current) {
-        markerRef.current.setLngLat(center);
-      } else {
-        markerRef.current = new mapboxgl.Marker({ color: '#38bdf8' }).setLngLat(center).addTo(map);
-      }
       if (selected.source !== 'click') {
         // search / random / saved can be anywhere on the planet: fly there
         map.flyTo({ center, zoom: Math.max(map.getZoom(), 4.5), padding, easing: easeOutCubic });
       } else {
         map.easeTo({ center, zoom: Math.max(map.getZoom(), 2.5), padding, duration: PANEL_TRANSITION_MS, easing: easeOutCubic });
       }
-    } else {
+    } else if (panelChanged) {
       // Panel opened/closed: only the padding changes, so the globe glides left/back to center.
       map.easeTo({ padding, duration: PANEL_TRANSITION_MS, easing: easeOutCubic });
     }
-  }, [selected, panelOpen]);
+  }, [selected, panelOpen, styleReady]);
 
   if (TOKEN_MISSING) {
     return (
